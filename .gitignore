@@ -23,3 +23,7 @@ off-chain/.env
 # OS
 .DS_Store
 Thumbs.db
+
+# Build artifacts written by the on-chain build (regenerate with just build)
+/blueprint/plutus.json
+/on-chain/plutus.json
