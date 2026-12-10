@@ -2,7 +2,7 @@
 //// accept) and §9 (R*, must reject).
 
 use adelanto/fixtures.{
-  ada, employer, from, lender, no_lien, nft, other, own, owner, owner_address,
+  ada, employer, from, lender, nft, no_lien, other, own, owner, owner_address,
   seed, settings_policy, settings_token_name, state_address, state_input,
   state_output, state_ref, stranger, stream, stream_input, stream_output, tusd,
   untagged, vesting_hash, wallet_input, with_lien,
@@ -35,7 +35,11 @@ fn run_mint(tx: Transaction) -> Bool {
   )
 }
 
-fn run_spend(state: AccountState, redeemer: SpendAction, tx: Transaction) -> Bool {
+fn run_spend(
+  state: AccountState,
+  redeemer: SpendAction,
+  tx: Transaction,
+) -> Bool {
   pay_account.pay_account.spend(
     owner,
     seed,
@@ -217,17 +221,16 @@ test r6_withdraw_without_state_spent() fail {
 
 test r6_withdraw_with_another_accounts_state() fail {
   let input = state_input(no_lien())
-  let output =
-    Output {
-      ..input.output,
-      address: address.from_script(other),
-      value: assets.merge(
-        ada(2_000_000),
-        assets.from_asset(other, account_token_name, 1),
-      ),
-    }
+  let output = Output {
+    ..input.output,
+    address: address.from_script(other),
+    value: assets.merge(
+      ada(2_000_000),
+      assets.from_asset(other, account_token_name, 1),
+    ),
+  }
   run_withdraw(
-    Transaction { ..placeholder, inputs: [Input { ..input, output: output }] },
+    Transaction { ..placeholder, inputs: [Input { ..input, output }] },
   )
 }
 
@@ -270,19 +273,18 @@ test claim_composes_with_library_vesting() {
 // Without the state UTxO, the withdraw-0 fails, so the vesting validator's
 // authorization cannot be satisfied: no one can claim around the account.
 test claim_around_the_account_is_impossible() fail {
-  let tx =
-    Transaction {
-      ..plain_claim_tx(),
-      inputs: [stream_input(stream(1000), 1000, 0)],
-      outputs: [
-        stream_output(stream(1000), 600),
-        untagged(
-          from_verification_key(stranger),
-          assets.merge(ada(1_500_000), tusd(400)),
-        ),
-      ],
-      extra_signatories: [stranger],
-    }
+  let tx = Transaction {
+    ..plain_claim_tx(),
+    inputs: [stream_input(stream(1000), 1000, 0)],
+    outputs: [
+      stream_output(stream(1000), 600),
+      untagged(
+        from_verification_key(stranger),
+        assets.merge(ada(1_500_000), tusd(400)),
+      ),
+    ],
+    extra_signatories: [stranger],
+  }
   run_withdraw(tx)
 }
 

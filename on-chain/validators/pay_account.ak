@@ -21,6 +21,7 @@ use cardano/transaction.{
   InlineDatum, Output, OutputReference, Transaction, find_input,
 }
 use contracts_library/withdraw_zero
+use protocol_settings
 
 validator pay_account(
   owner: VerificationKeyHash,
@@ -33,8 +34,7 @@ validator pay_account(
   /// a clean state UTxO with no lien, signed by the owner.
   mint(redeemer: MintAction, own: PolicyId, tx: Transaction) {
     let Open = redeemer
-    expect
-      list.any(tx.inputs, fn(input) { input.output_reference == seed })
+    expect list.any(tx.inputs, fn(input) { input.output_reference == seed })
     expect [Pair(name, 1)] = dict.to_pairs(assets.tokens(tx.mint, own))
     expect name == account_token_name
     expect list.has(tx.extra_signatories, owner)
@@ -81,8 +81,13 @@ validator pay_account(
         when state.lien is {
           None -> signed(owner) && next_state.lien == None
           Some(lien) -> {
-            let claimed =
-              rules.claimed(tx, vesting_hash, own, lien.policy, lien.name)
+            let claimed = rules.claimed(
+              tx,
+              vesting_hash,
+              own,
+              lien.policy,
+              lien.name,
+            )
             let repay = rules.repayment(claimed, lien.debt)
             let owner_signed = signed(owner)
             expect owner_signed || signed(lien.lender_key)
@@ -95,12 +100,11 @@ validator pay_account(
                 lien.name,
               ) >= repay
             let left = lien.debt - repay
-            let expected =
-              if left == 0 {
-                None
-              } else {
-                Some(Lien { ..lien, debt: left })
-              }
+            let expected = if left == 0 {
+              None
+            } else {
+              Some(Lien { ..lien, debt: left })
+            }
             expect next_state.lien == expected
             // Someone other than the owner built this claim: the owner's
             // share must reach them, tagged.
@@ -117,7 +121,11 @@ validator pay_account(
       OpenAdvance { principal, lender_key, lender_address } -> {
         expect None = state.lien
         expect signed(owner) && signed(lender_key)
-        let params = rules.read_params(tx, settings_policy, settings_token_name)
+        let params = protocol_settings.read(
+          tx,
+          settings_policy,
+          settings_token_name,
+        )
         expect !params.paused
         expect principal > 0
         expect lender_address != state.owner_address

@@ -17,11 +17,13 @@ import {
   type SettingsDatum,
 } from "@contracts-library/meshjs";
 
-import { findSettingsUtxo, type GiftCardProvider, type SettingsRef } from "../contract.js";
 import {
+  type ChainProvider,
   chainTime,
+  findSettingsUtxo,
   PROPOSE_TTL_MS,
   type SettingsDeployment,
+  type SettingsRef,
   settingsRefFor,
   settingsScriptFor,
 } from "../settings.js";
@@ -30,11 +32,10 @@ import { decodeParams, type Params, settingsValueToData } from "./data.js";
 // Adelanto's parameters in a contracts-library Settings instance (the typed
 // variant, `settings_typed`): launched with the library's `launchParts`, and
 // changed only through `proposeParts` then `applyParts` (spec §3.2). The
-// instance's script and NFT are derived exactly as for the template's
-// Settings (../settings.ts); only the value differs.
+// instance's script and NFT are derived in ../settings.ts.
 
 export type AdelantoSettingsInput = {
-  provider: GiftCardProvider;
+  provider: ChainProvider;
   wallet: TxWallet;
   network: NetworkInput;
 };

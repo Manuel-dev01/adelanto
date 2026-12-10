@@ -78,7 +78,6 @@ async function poll<T>(fn: () => Promise<T>, ok: (v: T) => boolean, tries = 90):
         network: "preprod",
         networkId: 0,
         provider: { kind: "yaci", url: indexerUrl, adminUrl },
-        mnemonic: employer.words,
       },
       provider,
     );

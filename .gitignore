@@ -32,3 +32,6 @@ Thumbs.db
 /devnet/.yaci-devnet.log
 /devnet/logs/
 /devnet/yaci-cli.history
+
+# The CLI's deployment file (per network; a devnet's is throwaway)
+/off-chain/adelanto.json

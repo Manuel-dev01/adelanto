@@ -1,8 +1,6 @@
 //// Test fixtures for the `pay_account` tests. Not used by any validator.
 
-use adelanto/types.{
-  AccountState, AdelantoSettings, Lien, Params, account_token_name,
-}
+use adelanto/types.{AccountState, Lien, Params, account_token_name}
 use aiken/interval
 use cardano/address.{
   Address, Script, VerificationKey, from_script, from_verification_key,
@@ -13,6 +11,7 @@ use cardano/transaction.{
 }
 use contracts_library/settings/types.{SettingsDatum} as settings_types
 use contracts_library/vesting/types.{VestedAsset, VestingDatum} as vesting_types
+use protocol_settings.{ProtocolSettings}
 
 pub const owner = #"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
 
@@ -183,7 +182,7 @@ pub fn params() -> Params {
 }
 
 pub fn settings_input_under(policy: ByteArray, p: Params) -> Input {
-  let current: Data = AdelantoSettings { params: p }
+  let current: Data = ProtocolSettings { params: p }
   Input {
     output_reference: OutputReference {
       transaction_id: #"4444444444444444444444444444444444444444444444444444444444444444",
@@ -195,7 +194,9 @@ pub fn settings_input_under(policy: ByteArray, p: Params) -> Input {
         ada(2_000_000),
         assets.from_asset(policy, settings_token_name, 1),
       ),
-      datum: InlineDatum(SettingsDatum { current, next: None, next_apply: None }),
+      datum: InlineDatum(
+        SettingsDatum { current, next: None, next_apply: None },
+      ),
       reference_script: None,
     },
   }

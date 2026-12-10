@@ -1,7 +1,7 @@
 {
   "name": "adelanto-off-chain",
   "version": "0.0.0",
-  "description": "Off-chain GiftCard + contracts-library Settings bindings for adelanto — importable as a library",
+  "description": "Off-chain bindings for Adelanto: Pay Accounts over contracts-library vesting and Settings. Importable as a library.",
   "type": "module",
   "main": "./dist/index.js",
   "module": "./dist/index.js",

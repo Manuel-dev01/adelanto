@@ -1,12 +1,11 @@
 # On-chain component (Aiken + contracts-library, beta)
 # Part of adelanto
 #
-# The Settings validator the gift card reads is not built here: it ships
-# precompiled in @contracts-library/meshjs. Deploy and update it from the
-# off-chain component (from the project root):
+# Builds pay_account into the blueprint. The validators it composes with, the
+# library's linear vesting and Settings, are not built here: they ship
+# precompiled in @contracts-library/meshjs. Launch Settings from the off-chain
+# component (from the project root):
 #   just -f off-chain/Justfile settings-init
-#   just -f off-chain/Justfile pause
-#   just -f off-chain/Justfile unpause
 
 build:
     @aiken build

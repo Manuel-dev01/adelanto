@@ -2,14 +2,10 @@ import { mConStr0, serializeData } from "@meshsdk/core";
 import { settingsDatumToData } from "@contracts-library/meshjs";
 import { describe, expect, it } from "vitest";
 
-import {
-  decodeSettings,
-  protocolSettingsData,
-  type SettingsDeployment,
-  settingsRefFor,
-} from "./settings.js";
+import { decodeAdelantoSettings } from "./adelanto/settings.js";
+import { type SettingsDeployment, settingsRefFor } from "./settings.js";
 
-// Offline: Settings script derivation and datum encoding are pure.
+// Offline: Settings script derivation and datum decoding are pure.
 const DEPLOYMENT: SettingsDeployment = {
   seedUtxo: {
     txHash: "0000000000000000000000000000000000000000000000000000000000000000",
@@ -19,7 +15,7 @@ const DEPLOYMENT: SettingsDeployment = {
   applyDelay: 0,
 };
 
-describe("ProtocolSettings off-chain", () => {
+describe("Settings instance", () => {
   it("derives the settings NFT and address from a deployment", () => {
     const ref = settingsRefFor(DEPLOYMENT, 0);
     expect(ref.policyId).toMatch(/^[0-9a-f]{56}$/);
@@ -29,36 +25,7 @@ describe("ProtocolSettings off-chain", () => {
 
   it("binds the instance to its seed UTxO", () => {
     const other = { ...DEPLOYMENT, seedUtxo: { ...DEPLOYMENT.seedUtxo, outputIndex: 1 } };
-    expect(settingsRefFor(other, 0).policyId).not.toBe(
-      settingsRefFor(DEPLOYMENT, 0).policyId,
-    );
-  });
-
-  it.each([true, false])("round-trips pause_protocol = %s through the datum", (paused) => {
-    const cbor = serializeData(
-      settingsDatumToData({
-        current: protocolSettingsData(paused),
-        next: protocolSettingsData(!paused),
-        nextApply: 1_700_000_000_000,
-      }),
-      "Mesh",
-    );
-    expect(decodeSettings(cbor).state).toEqual({
-      paused,
-      pending: { paused: !paused, applyAfter: 1_700_000_000_000 },
-    });
-  });
-
-  it("decodes a datum with no pending proposal", () => {
-    const cbor = serializeData(
-      settingsDatumToData({
-        current: protocolSettingsData(false),
-        next: null,
-        nextApply: null,
-      }),
-      "Mesh",
-    );
-    expect(decodeSettings(cbor).state).toEqual({ paused: false, pending: null });
+    expect(settingsRefFor(other, 0).policyId).not.toBe(settingsRefFor(DEPLOYMENT, 0).policyId);
   });
 
   it("rejects a value that is not a ProtocolSettings record", () => {
@@ -66,6 +33,6 @@ describe("ProtocolSettings off-chain", () => {
       settingsDatumToData({ current: mConStr0([5]), next: null, nextApply: null }),
       "Mesh",
     );
-    expect(() => decodeSettings(cbor)).toThrow(/not a ProtocolSettings record/);
+    expect(() => decodeAdelantoSettings(cbor)).toThrow();
   });
 });

@@ -9,7 +9,7 @@ import {
 } from "@meshsdk/core";
 import { vestingScriptAddress } from "@contracts-library/meshjs";
 
-import { bundledBlueprint, findValidator } from "../contract.js";
+import { bundledBlueprint, findValidator } from "../blueprint.js";
 import { ACCOUNT_TOKEN_NAME } from "./data.js";
 
 // The `pay_account` script, read from the bundled blueprint (the only seam to

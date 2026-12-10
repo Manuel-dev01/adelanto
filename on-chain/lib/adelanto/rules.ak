@@ -4,13 +4,11 @@
 //// (`contracts_library/vesting/linear`), so collateral is valued exactly as
 //// the vesting validator will release it.
 
-use adelanto/types.{AdelantoSettings, Params}
 use aiken/collection/list
 use aiken/crypto.{ScriptHash, VerificationKeyHash}
 use cardano/address.{Address, Script, VerificationKey}
 use cardano/assets.{AssetName, Assets, PolicyId}
 use cardano/transaction.{InlineDatum, Input, Output, Transaction}
-use contracts_library/settings/utils.{get_settings_datum}
 use contracts_library/vesting/linear.{bundle_well_formed, vested_quantity}
 use contracts_library/vesting/types.{VestingDatum} as vesting_types
 
@@ -82,10 +80,9 @@ pub fn claimed(
   policy: PolicyId,
   name: AssetName,
 ) -> Int {
-  let spent =
-    tx.inputs
-      |> list.map(fn(input) { input.output })
-      |> stream_total(vesting_hash, own, policy, name)
+  let spent = tx.inputs
+    |> list.map(fn(input) { input.output })
+    |> stream_total(vesting_hash, own, policy, name)
   spent - stream_total(tx.outputs, vesting_hash, own, policy, name)
 }
 
@@ -130,18 +127,21 @@ pub fn stream_remaining(
   name: AssetName,
   now: Int,
 ) -> Int {
-  let total =
-    when
-      list.find(
-        datum.vesting,
-        fn(asset) { asset.policy == policy && asset.name == name },
-      )
-    is {
-      Some(asset) -> asset.total
-      None -> 0
-    }
-  let left =
-    total - vested_quantity(total, datum.start_time, datum.end_time, now)
+  let total = when
+    list.find(
+      datum.vesting,
+      fn(asset) { asset.policy == policy && asset.name == name },
+    )
+  is {
+    Some(asset) -> asset.total
+    None -> 0
+  }
+  let left = total - vested_quantity(
+    total,
+    datum.start_time,
+    datum.end_time,
+    now,
+  )
   let held = assets.quantity_of(value, policy, name)
   if left < held {
     left
@@ -177,13 +177,7 @@ pub fn collateral(
       when stream_datum(input.output, vesting_hash, own) is {
         Some(datum) ->
           if eligible_stream(datum, owner) {
-            acc + stream_remaining(
-              datum,
-              input.output.value,
-              policy,
-              name,
-              now,
-            )
+            acc + stream_remaining(datum, input.output.value, policy, name, now)
           } else {
             acc
           }
@@ -224,17 +218,4 @@ pub fn advance_debt(principal: Int, fee_bps: Int) -> Int {
 /// Is `debt` within `max_advance_bps` of `collateral`?
 pub fn within_limit(debt: Int, max_advance_bps: Int, collateral: Int) -> Bool {
   debt * 10000 <= max_advance_bps * collateral
-}
-
-/// The protocol parameters, from the reference input holding the Settings NFT
-/// (contracts-library `get_settings_datum`). `settings_policy` and
-/// `settings_token_name` must be validator parameters.
-pub fn read_params(
-  tx: Transaction,
-  settings_policy: PolicyId,
-  settings_token_name: AssetName,
-) -> Params {
-  let datum = get_settings_datum(tx, settings_policy, settings_token_name)
-  expect AdelantoSettings { params }: AdelantoSettings = datum.current
-  params
 }

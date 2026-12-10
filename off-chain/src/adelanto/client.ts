@@ -9,8 +9,7 @@ import {
 } from "@meshsdk/core";
 import { slotStart, vestingScriptAddress } from "@contracts-library/meshjs";
 
-import type { GiftCardProvider, SettingsRef } from "../contract.js";
-import { chainTime } from "../settings.js";
+import { type ChainProvider, chainTime, type SettingsRef } from "../settings.js";
 import { type AccountState, decodeAccountState, decodeVestingDatum, type Params } from "./data.js";
 import {
   type ClaimPlan,
@@ -25,10 +24,10 @@ import { mintTestUsdParts } from "./test-asset.js";
 // The Adelanto client: builds every protocol transaction against a provider.
 // Each method returns the built, UNSIGNED transaction; the caller signs with
 // the wallet that pays (`await built.sign()`, `await built.submit()`). Give
-// every wallet the same provider object as this client (see GiftCardProvider).
+// every wallet the same provider object as this client (see ChainProvider).
 
 export type AdelantoInput = {
-  provider: GiftCardProvider;
+  provider: ChainProvider;
   /** "preview" | "preprod" | "mainnet", or a devnet's `customNetwork(...)`. */
   network: NetworkInput;
   /** The Settings instance the accounts are bound to. */
@@ -169,9 +168,12 @@ export class Adelanto {
     return { built, plan };
   }
 
-  /** Mint test tUSD to the wallet (its key controls the test policy). */
-  async mintTestUsd(admin: TxWallet, amount: bigint): Promise<BuiltTx> {
+  /**
+   * Mint test tUSD (the admin's key controls the test policy), to `to` or
+   * else to the admin's own change.
+   */
+  async mintTestUsd(admin: TxWallet, amount: bigint, to?: string): Promise<BuiltTx> {
     const { keyHash } = await walletKeyHash(admin);
-    return this.builder.build(mintTestUsdParts(keyHash, amount), { payer: admin });
+    return this.builder.build(mintTestUsdParts(keyHash, amount, to), { payer: admin });
   }
 }

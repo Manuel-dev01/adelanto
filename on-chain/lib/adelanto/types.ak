@@ -17,13 +17,6 @@ pub type Params {
   stream_name: AssetName,
 }
 
-/// The Settings `current` value. A single-field record encodes as
-/// `Constr 0 [Params]`, the only shape the library's `settings_typed`
-/// validator accepts.
-pub type AdelantoSettings {
-  params: Params,
-}
-
 /// An open advance. The asset is pinned when the lien is opened, so a later
 /// Settings change never changes what an open debt is measured in.
 pub type Lien {
