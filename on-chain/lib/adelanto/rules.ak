@@ -70,9 +70,11 @@ pub fn stream_total(
 }
 
 /// How much of `(policy, name)` left the streams of `own` in `tx`: what the
-/// spent streams held minus what streams of `own` hold in the outputs. The
-/// vesting validator already keeps each spent stream's remainder in its own
-/// continuation; this measures what was released.
+/// spent streams held minus what their continuations hold. The vesting
+/// validator keeps each spent stream's remainder in an output with the same
+/// datum; only such outputs count as continuations. A new stream created in
+/// the same transaction does not, or a claim could hide what it releases in
+/// a stream its owner locked (and could later recover) and repay nothing.
 pub fn claimed(
   tx: Transaction,
   vesting_hash: ScriptHash,
@@ -82,8 +84,24 @@ pub fn claimed(
 ) -> Int {
   let spent = tx.inputs
     |> list.map(fn(input) { input.output })
-    |> stream_total(vesting_hash, own, policy, name)
-  spent - stream_total(tx.outputs, vesting_hash, own, policy, name)
+    |> list.filter(is_stream(_, vesting_hash, own))
+  let spent_datums = list.map(spent, fn(output) { output.datum })
+  let continuations = list.filter(
+    tx.outputs,
+    fn(output) {
+      is_stream(output, vesting_hash, own) && list.has(
+        spent_datums,
+        output.datum,
+      )
+    },
+  )
+  stream_total(spent, vesting_hash, own, policy, name) - stream_total(
+    continuations,
+    vesting_hash,
+    own,
+    policy,
+    name,
+  )
 }
 
 /// The tag every payment required by account `own` must carry: an inline

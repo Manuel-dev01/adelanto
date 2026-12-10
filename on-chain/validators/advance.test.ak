@@ -1,5 +1,5 @@
 //// Tests of `pay_account` with a lien: the routed `Claim` and `OpenAdvance`
-//// (`spec/adelanto.md` §8.6, §8.7 and §9 R9–R22).
+//// (`spec/adelanto.md` §8.6, §8.7 and §9 R9–R23).
 
 use adelanto/fixtures.{
   ada, employer, from, lender, lender_address, lien, no_lien, other, own, owner,
@@ -631,4 +631,53 @@ test r22_advance_recording_another_asset() fail {
       ],
     },
   )
+}
+
+// R23: what a claim releases cannot be hidden from the lien by locking it
+// into a new stream to the account in the same transaction. Here the owner
+// moves the 400 released into a stream they lock themselves (and could
+// recover as its locker), so `claimed` would read 0 and nothing be repaid.
+test r23_claim_cannot_hide_release_in_a_new_stream() fail {
+  let hideout = VestingDatum {
+    ..stream(400),
+    locker: VerificationKey(owner),
+    recovery_time: 401,
+  }
+  let tx = Transaction {
+    ..placeholder,
+    inputs: [state_input(with_lien(306)), stream_input(stream(1000), 1000, 0)],
+    outputs: [
+      state_output(with_lien(306)),
+      stream_output(stream(1000), 600),
+      stream_output(hideout, 400),
+    ],
+    withdrawals: [Pair(Script(own), 0)],
+    validity_range: from(400),
+    extra_signatories: [owner],
+  }
+  run_spend(with_lien(306), Claim, tx)
+}
+
+// C23: a claim may still lock some of the released pay into a new stream, as
+// long as the lender gets what the release itself owes them.
+test c23_claim_may_lock_a_new_stream_when_the_lender_is_repaid() {
+  let savings = VestingDatum {
+    ..stream(94),
+    locker: VerificationKey(owner),
+    recovery_time: 401,
+  }
+  let tx = Transaction {
+    ..placeholder,
+    inputs: [state_input(with_lien(306)), stream_input(stream(1000), 1000, 0)],
+    outputs: [
+      state_output(no_lien()),
+      stream_output(stream(1000), 600),
+      stream_output(savings, 94),
+      paid_tusd(lender_address(), 306, own),
+    ],
+    withdrawals: [Pair(Script(own), 0)],
+    validity_range: from(400),
+    extra_signatories: [owner],
+  }
+  run_spend(with_lien(306), Claim, tx)
 }
