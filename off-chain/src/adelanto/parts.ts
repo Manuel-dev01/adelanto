@@ -236,6 +236,21 @@ export function claimAccountParts(p: ClaimInput): { parts: PartEntry[]; plan: Cl
     ).filter((part) => part.kind !== "validity"),
   );
 
+  // What a lender-triggered claim owes the owner: every asset released (the
+  // stream ada above each continuation's floor included), less the repayment.
+  const owed = releasedValue(p.streams, streamParts.flat());
+  if (lien !== null) {
+    const unit = unitOf(lien.policyId, lien.assetName);
+    owed[unit] = (owed[unit] ?? 0n) - plan.repay;
+  }
+  const owedLovelace = owed.lovelace ?? 0n;
+  delete owed.lovelace;
+  const owedTokens = Object.fromEntries(Object.entries(owed).filter(([, q]) => q > 0n));
+  const payOwner =
+    lien !== null &&
+    p.signer.role === "lender" &&
+    (owedLovelace > 0n || Object.keys(owedTokens).length > 0);
+
   const parts: PartEntry[] = [
     spend.plutus({
       utxo: p.stateUtxo,
@@ -245,7 +260,9 @@ export function claimAccountParts(p: ClaimInput): { parts: PartEntry[]; plan: Cl
     }),
     output({
       address: p.stateUtxo.output.address,
-      value: { [p.account.nftUnit]: 1n },
+      // A claim only shrinks the datum, so the state keeps exactly its ada
+      // (a lender-triggered claim must not lower it).
+      value: { lovelace: quantityOf(p.stateUtxo, "lovelace"), [p.account.nftUnit]: 1n },
       datum: { type: "inline", data: accountStateToData(plan.next) },
       label: "state",
     }),
@@ -264,18 +281,54 @@ export function claimAccountParts(p: ClaimInput): { parts: PartEntry[]; plan: Cl
         datum: tag,
         label: "repayment",
       }),
-    lien !== null &&
-      p.signer.role === "lender" &&
-      plan.ownerShare > 0n &&
+    payOwner &&
       output({
         address: p.state.ownerAddress,
-        value: { [unitOf(lien.policyId, lien.assetName)]: plan.ownerShare },
+        // Up to 1 ada released is covered by the output's own minimum (always
+        // above 1 ada for a tagged output); more is paid in full, and never
+        // below a floor that safely meets that minimum.
+        value:
+          owedLovelace > ONE_ADA
+            ? {
+                lovelace: owedLovelace > OWNER_SHARE_FLOOR ? owedLovelace : OWNER_SHARE_FLOOR,
+                ...owedTokens,
+              }
+            : owedTokens,
         datum: tag,
         label: "owner share",
       }),
     guard.pubKey({ keyHash: p.signer.keyHash }),
   ];
   return { parts, plan };
+}
+
+const ONE_ADA = 1_000_000n;
+/** At or above the ledger minimum of a tagged owner-share output. */
+const OWNER_SHARE_FLOOR = 1_500_000n;
+
+/**
+ * Value released by claiming `streams` with `claimParts`: what the streams
+ * hold minus what their continuations (the output parts) hold, by unit.
+ */
+export function releasedValue(streams: Stream[], claimParts: Part[]): Record<string, bigint> {
+  const total: Record<string, bigint> = {};
+  const add = (unit: string, q: bigint) => {
+    total[unit] = (total[unit] ?? 0n) + q;
+  };
+  for (const s of streams) {
+    for (const a of s.utxo.output.amount) add(a.unit, BigInt(a.quantity));
+  }
+  for (const part of claimParts) {
+    if (part.kind !== "output") continue;
+    const amount = part.output.amount;
+    if (amount.coin !== undefined) add("lovelace", -BigInt(amount.coin));
+    for (const [policy, names] of Object.entries(amount.multiasset ?? {})) {
+      for (const [name, q] of Object.entries(names as Record<string, string>)) {
+        add(policy + name, -BigInt(q));
+      }
+    }
+  }
+  return total;
 }
 
 // ----------------------------------------------------------------- advance

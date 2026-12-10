@@ -1,5 +1,5 @@
 import { pubKeyAddress, serializeAddressObj, serializeData, type UTxO } from "@meshsdk/core";
-import { vestingDatumToData } from "@contracts-library/meshjs";
+import { claimParts, vestingDatumToData } from "@contracts-library/meshjs";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -17,6 +17,8 @@ import {
   maxPrincipal,
   planAdvance,
   planClaim,
+  releasedValue,
+  STREAM_MIN_LOVELACE,
   type Stream,
   streamDatum,
   unitOf,
@@ -257,5 +259,48 @@ describe("advance terms (spec §8.5)", () => {
       policyId: POLICY,
       assetName: NAME,
     });
+  });
+});
+
+describe("releasedValue", () => {
+  it("counts the stream ada above the continuation floor and the tokens released", () => {
+    const unit = unitOf(POLICY, NAME);
+    const s: Stream = {
+      utxo: {
+        input: { txHash: "44".repeat(32), outputIndex: 0 },
+        output: {
+          address: "addr_test1wq3dukum8kmu960hemu584wg5mnxwxf3zsege9nkya4ghvg0mmkaq",
+          amount: [
+            { unit: "lovelace", quantity: "2300000" },
+            { unit, quantity: "1000" },
+          ],
+        },
+      } as UTxO,
+      datum: streamDatum({
+        accountHash: "d4".repeat(28),
+        employerKey: "c3".repeat(28),
+        policyId: POLICY,
+        assetName: NAME,
+        total: 1_000n,
+        startTime: 0,
+        endTime: 1_000,
+        recoveryTime: 2_000,
+        networkId: 0,
+      }),
+    };
+    const partsAt = (now: number) =>
+      [
+        claimParts({
+          vestingUtxo: s.utxo,
+          datum: s.datum,
+          validFrom: now,
+          authorizer: { manual: true },
+          minUtxoLovelace: STREAM_MIN_LOVELACE,
+        }),
+      ].flat(9) as Parameters<typeof releasedValue>[1];
+    // Part way: 400 tUSD and the 0.3 ada above the 2 ada floor.
+    expect(releasedValue([s], partsAt(400))).toEqual({ lovelace: 300_000n, [unit]: 400n });
+    // Fully vested: no continuation, everything is released.
+    expect(releasedValue([s], partsAt(1_000))).toEqual({ lovelace: 2_300_000n, [unit]: 1_000n });
   });
 });
