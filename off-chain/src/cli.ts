@@ -32,10 +32,12 @@ import {
 //
 //   npx tsx src/cli.ts status
 //   npx tsx src/cli.ts settings-init [maxAdvanceBps] [feeBps] [applyDelayMs]
-//   npx tsx src/cli.ts mint-tusd <amount>
+//   npx tsx src/cli.ts mint-tusd <amount> [employer|lender]
 //   npx tsx src/cli.ts open-account [name]
 //   npx tsx src/cli.ts stream <amount> <minutes> [name]
-//   npx tsx src/cli.ts claim [name] [--as lender]
+//   npx tsx src/cli.ts quote [name]
+//   npx tsx src/cli.ts advance <amount> [name]
+//   npx tsx src/cli.ts claim [name] [lender]
 
 type Context = {
   env: ChainEnv;
@@ -62,7 +64,9 @@ async function connect(): Promise<Context> {
       w = await createWallet(provider, roleMnemonic(role), env.networkId);
       wallets.set(role, w);
       const address = await w.getChangeAddress();
-      if (await topupOnDevnet(provider, address, "10000")) {
+      // Fund a wallet from the faucet once, when it holds nothing yet.
+      const funded = (await provider.fetchAddressUTxOs(address)).length > 0;
+      if (!funded && (await topupOnDevnet(provider, address, "10000"))) {
         await topupOnDevnet(provider, address, "10"); // a small UTxO for collateral
         console.log(`Funded the ${role} (${address.slice(0, 20)}…) from the devnet faucet.`);
       }
@@ -134,14 +138,38 @@ async function settingsInit(maxAdvanceBps: number, feeBps: number, applyDelay: n
   console.log(`  max advance: ${maxAdvanceBps} bps, fee: ${feeBps} bps; saved to ${DEPLOYMENT_FILE}`);
 }
 
-async function mintTusd(amount: bigint) {
+async function mintTusd(amount: bigint, role: Role) {
   const ctx = await connect();
   const deployment = requireDeployment();
   const { adelanto } = await client(ctx, deployment);
   const admin = await ctx.wallet("admin");
-  const employer = await ctx.wallet("employer");
-  const to = await employer.getChangeAddress();
-  await send(ctx, await adelanto.mintTestUsd(admin, amount, to), admin, `Minted ${amount} tUSD to the employer.`);
+  const to = await (await ctx.wallet(role)).getChangeAddress();
+  await send(ctx, await adelanto.mintTestUsd(admin, amount, to), admin, `Minted ${amount} tUSD to the ${role}.`);
+}
+
+async function quote(name: string) {
+  const ctx = await connect();
+  const deployment = requireDeployment();
+  const { adelanto } = await client(ctx, deployment);
+  const { collateral, limit, params } = await adelanto.quoteAdvance(account(deployment, name));
+  console.log(`Account "${name}" can borrow up to ${limit} tUSD now.`);
+  console.log(`  collateral (unvested pay): ${collateral} tUSD`);
+  console.log(`  max advance: ${params.maxAdvanceBps} bps of collateral, fee: ${params.feeBps} bps`);
+}
+
+async function advance(amount: bigint, name: string) {
+  const ctx = await connect();
+  const deployment = requireDeployment();
+  const { adelanto } = await client(ctx, deployment);
+  const lender = await ctx.wallet("lender");
+  const worker = await ctx.wallet("worker");
+  const { built, plan } = await adelanto.advance(lender, account(deployment, name), amount);
+  // Both sign: the worker agrees to the lien, the lender to paying.
+  await built.sign({ signers: [lender, worker] });
+  await built.submit();
+  await waitForTx(ctx.provider, built.txHash, await worker.getChangeAddress());
+  console.log(`Advanced ${amount} tUSD to "${name}".\n  tx: ${built.txHash}`);
+  console.log(`  debt: ${plan.debt} tUSD, repaid from the next claims`);
 }
 
 async function openAccount(name: string) {
@@ -241,9 +269,19 @@ async function main(): Promise<void> {
     case "settings-init":
       await settingsInit(Number(args[0] ?? 5000), Number(args[1] ?? 200), Number(args[2] ?? 0));
       break;
-    case "mint-tusd":
-      if (args[0] === undefined) throw new Error("usage: mint-tusd <amount>");
-      await mintTusd(BigInt(args[0]));
+    case "mint-tusd": {
+      if (args[0] === undefined) throw new Error("usage: mint-tusd <amount> [employer|lender]");
+      const to = args[1] ?? "employer";
+      if (to !== "employer" && to !== "lender") throw new Error("mint-tusd mints to the employer or the lender");
+      await mintTusd(BigInt(args[0]), to);
+      break;
+    }
+    case "quote":
+      await quote(args[0] ?? "worker");
+      break;
+    case "advance":
+      if (args[0] === undefined) throw new Error("usage: advance <amount> [account]");
+      await advance(BigInt(args[0]), args[1] ?? "worker");
       break;
     case "open-account":
       await openAccount(args[0] ?? "worker");
@@ -257,7 +295,7 @@ async function main(): Promise<void> {
       break;
     default:
       throw new Error(
-        `Unknown command "${command}". Use: status | settings-init | mint-tusd | open-account | stream | claim`,
+        `Unknown command "${command}". Use: status | settings-init | mint-tusd | open-account | stream | claim | quote | advance`,
       );
   }
 }

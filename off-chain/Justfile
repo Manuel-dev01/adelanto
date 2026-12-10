@@ -41,9 +41,10 @@ status: _install
 settings-init max_advance_bps="5000" fee_bps="200" delay="0": _install
     npx tsx src/cli.ts settings-init {{max_advance_bps}} {{fee_bps}} {{delay}}
 
-# Mint <amount> of the test token tUSD to the employer (admin signs).
-mint-tusd amount: _install
-    npx tsx src/cli.ts mint-tusd {{amount}}
+# Mint <amount> of the test token tUSD to the employer, or to the lender
+# (admin signs).
+mint-tusd amount to="employer": _install
+    npx tsx src/cli.ts mint-tusd {{amount}} {{to}}
 
 # Open a Pay Account for the worker wallet, saved under <name>.
 open-account name="worker": _install
@@ -57,6 +58,14 @@ stream amount minutes name="worker": _install
 # lender while it is owed money.
 claim name="worker" as="": _install
     npx tsx src/cli.ts claim {{name}} {{as}}
+
+# How much account <name> can borrow now against its unvested pay.
+quote name="worker": _install
+    npx tsx src/cli.ts quote {{name}}
+
+# The lender advances <amount> tUSD to account <name>; worker and lender sign.
+advance amount name="worker": _install
+    npx tsx src/cli.ts advance {{amount}} {{name}}
 
 clean:
     @rm -rf node_modules dist

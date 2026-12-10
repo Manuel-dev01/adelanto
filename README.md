@@ -58,6 +58,11 @@ just -f off-chain/Justfile mint-tusd 10000        # test token for the employer
 just -f off-chain/Justfile open-account           # the worker's Pay Account
 just -f off-chain/Justfile stream 1000 15         # 1,000 tUSD over 15 minutes
 just -f off-chain/Justfile claim                  # claim what has vested
+just -f off-chain/Justfile mint-tusd 5000 lender  # test token for the lender
+just -f off-chain/Justfile quote                  # how much the worker can borrow
+just -f off-chain/Justfile advance 300            # lender pays 300 now; lien on the account
+just -f off-chain/Justfile claim                  # repays the lender first, then the worker
+just -f off-chain/Justfile claim worker lender    # the lender can trigger a claim too
 just -f off-chain/Justfile status
 ```
 
