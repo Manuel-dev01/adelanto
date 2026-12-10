@@ -11,7 +11,17 @@ import {
   type Params,
   settingsValueToData,
 } from "./index.js";
-import { planClaim, type Stream, streamDatum, unitOf } from "./parts.js";
+import {
+  advanceDebt,
+  collateralOf,
+  maxPrincipal,
+  planAdvance,
+  planClaim,
+  type Stream,
+  streamDatum,
+  unitOf,
+  withinLimit,
+} from "./parts.js";
 import { accountScripts, hasPayAccount, vestingHash } from "./scripts.js";
 import { settingsDatumToData } from "@contracts-library/meshjs";
 
@@ -163,5 +173,89 @@ describe("planClaim (spec §8.6)", () => {
   it("sums several streams", () => {
     const plan = planClaim(withDebt(10_000n), [stream(1_000n), stream(1_000n)], 250, asset);
     expect(plan).toMatchObject({ claimed: 500n, repay: 500n, ownerShare: 0n });
+  });
+});
+
+describe("advance terms (spec §8.5)", () => {
+  const EMPLOYER = "c3".repeat(28);
+  const unit = unitOf(POLICY, NAME);
+  const stream = (held: bigint, locker = EMPLOYER, total = 1_000n): Stream => ({
+    utxo: {
+      input: { txHash: "33".repeat(32), outputIndex: 0 },
+      output: {
+        address: "addr_test1",
+        amount: [
+          { unit: "lovelace", quantity: "2000000" },
+          { unit, quantity: held.toString() },
+        ],
+      },
+    } as UTxO,
+    datum: streamDatum({
+      accountHash: "d4".repeat(28),
+      employerKey: locker,
+      policyId: POLICY,
+      assetName: NAME,
+      total,
+      startTime: 0,
+      endTime: 1_000,
+      recoveryTime: 2_000,
+      networkId: 0,
+    }),
+  });
+  const collateral = (streams: Stream[], now = 200) => collateralOf(streams, OWNER, POLICY, NAME, now);
+
+  it("values a stream at what is still to vest", () => {
+    expect(collateral([stream(1_000n)])).toBe(800n);
+    expect(collateral([stream(1_000n), stream(1_000n)])).toBe(1_600n);
+  });
+
+  it("caps a stream at what it really holds", () => {
+    expect(collateral([stream(300n)])).toBe(300n);
+  });
+
+  it("ignores streams the owner locked", () => {
+    expect(collateral([stream(1_000n, OWNER)])).toBe(0n);
+  });
+
+  it("gives nothing for a fully vested stream", () => {
+    expect(collateral([stream(1_000n)], 1_000)).toBe(0n);
+  });
+
+  it("rounds the fee up", () => {
+    expect(advanceDebt(392n, 200)).toBe(400n);
+    expect(advanceDebt(393n, 200)).toBe(401n);
+    expect(advanceDebt(1n, 200)).toBe(2n);
+    expect(advanceDebt(100n, 0)).toBe(100n);
+  });
+
+  it("finds the largest principal within the limit", () => {
+    // 800 of collateral at 50% allows a debt of 400: 392 + 8.
+    expect(maxPrincipal(800n, params)).toBe(392n);
+    expect(maxPrincipal(0n, params)).toBe(0n);
+    for (const c of [1n, 7n, 99n, 1_001n, 123_457n]) {
+      const p = maxPrincipal(c, params);
+      expect(withinLimit(advanceDebt(p, params.feeBps), params.maxAdvanceBps, c)).toBe(true);
+      expect(withinLimit(advanceDebt(p + 1n, params.feeBps), params.maxAdvanceBps, c)).toBe(false);
+    }
+  });
+
+  it("puts a lien for principal plus fee in the stream asset", () => {
+    const plan = planAdvance({
+      state: { ownerAddress: OWNER_ADDRESS, lien: null },
+      streams: [stream(1_000n)],
+      params,
+      ownerKey: OWNER,
+      lender: { keyHash: LENDER, address: LENDER_ADDRESS },
+      principal: 392n,
+      validFrom: 200,
+    });
+    expect(plan).toMatchObject({ collateral: 800n, debt: 400n, limit: 392n });
+    expect(plan.next.lien).toEqual({
+      lenderKey: LENDER,
+      lenderAddress: LENDER_ADDRESS,
+      debt: 400n,
+      policyId: POLICY,
+      assetName: NAME,
+    });
   });
 });

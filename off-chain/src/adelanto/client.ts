@@ -9,15 +9,19 @@ import {
 } from "@meshsdk/core";
 import { slotStart, vestingScriptAddress } from "@contracts-library/meshjs";
 
-import { type ChainProvider, chainTime, type SettingsRef } from "../settings.js";
+import { type ChainProvider, chainTime, findSettingsUtxo, type SettingsRef } from "../settings.js";
 import { type AccountState, decodeAccountState, decodeVestingDatum, type Params } from "./data.js";
 import {
+  type AdvancePlan,
   type ClaimPlan,
   claimAccountParts,
   openAccountParts,
+  openAdvanceParts,
+  planAdvance,
   type Stream,
   streamParts,
 } from "./parts.js";
+import { decodeAdelantoSettings } from "./settings.js";
 import { type AccountParams, type AccountScripts, accountScripts, vestingHash } from "./scripts.js";
 import { mintTestUsdParts } from "./test-asset.js";
 
@@ -165,6 +169,68 @@ export class Adelanto {
       asset: { policyId: asset.streamPolicyId, assetName: asset.streamAssetName },
     });
     const built = await this.builder.build(parts, { payer: wallet });
+    return { built, plan };
+  }
+
+  /** The current protocol parameters and the Settings UTxO that holds them. */
+  async fetchParams(): Promise<{ utxo: UTxO; params: Params }> {
+    const utxo = await findSettingsUtxo(this.input.provider, this.input.settings);
+    if (utxo === undefined) throw new Error("Settings UTxO not found. Run settings-init first.");
+    return { utxo, params: decodeAdelantoSettings(utxo.output.plutusData!).state.params };
+  }
+
+  /** What the account can borrow now, without building anything. */
+  async quoteAdvance(params: AccountParams): Promise<{ collateral: bigint; limit: bigint; params: Params }> {
+    const account = this.account(params);
+    const [{ params: p }, streams, now] = await Promise.all([
+      this.fetchParams(),
+      this.fetchStreams(account.hash),
+      this.now(),
+    ]);
+    const plan = planAdvance({
+      state: { ownerAddress: "", lien: null },
+      streams,
+      params: p,
+      ownerKey: params.owner,
+      lender: { keyHash: "", address: "" },
+      principal: 0n,
+      validFrom: now,
+    });
+    return { collateral: plan.collateral, limit: plan.limit, params: p };
+  }
+
+  /**
+   * Advance `principal` against the account's streams. The lender pays; the
+   * returned transaction needs both signatures:
+   *
+   *   await built.sign({ signers: [lender, owner] });
+   */
+  async advance(
+    lender: TxWallet,
+    params: AccountParams,
+    principal: bigint,
+  ): Promise<{ built: BuiltTx; plan: AdvancePlan }> {
+    const account = this.account(params);
+    const [{ utxo, state }, settings, streams, now, lenderKey] = await Promise.all([
+      this.fetchState(params),
+      this.fetchParams(),
+      this.fetchStreams(account.hash),
+      this.now(),
+      walletKeyHash(lender),
+    ]);
+    const { parts, plan } = openAdvanceParts({
+      account,
+      stateUtxo: utxo,
+      state,
+      streams,
+      settingsUtxo: settings.utxo,
+      params: settings.params,
+      ownerKey: params.owner,
+      lender: lenderKey,
+      principal,
+      validFrom: now,
+    });
+    const built = await this.builder.build(parts, { payer: lender });
     return { built, plan };
   }
 

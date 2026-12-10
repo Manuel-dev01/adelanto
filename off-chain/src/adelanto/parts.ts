@@ -4,16 +4,19 @@ import {
   mint,
   output,
   type PartEntry,
+  referenceInput,
   spend,
   type UTxO,
   validity,
   withdrawal,
 } from "@meshsdk/core";
 import {
+  assertValidBundle,
   claimParts as vestingClaimParts,
   lockParts,
   registerWithdrawalScript,
   requiredRemainder,
+  vestedQuantity,
   type VestingDatum,
 } from "@contracts-library/meshjs";
 
@@ -23,7 +26,9 @@ import {
   accountStateToData,
   accountTag,
   claimRedeemer,
+  openAdvanceRedeemer,
   openRedeemer,
+  type Params,
   withdrawRedeemer,
 } from "./data.js";
 import type { AccountScripts } from "./scripts.js";
@@ -269,6 +274,176 @@ export function claimAccountParts(p: ClaimInput): { parts: PartEntry[]; plan: Cl
         label: "owner share",
       }),
     guard.pubKey({ keyHash: p.signer.keyHash }),
+  ];
+  return { parts, plan };
+}
+
+// ----------------------------------------------------------------- advance
+
+/**
+ * Does a stream count as collateral for an account owned by `ownerKey`?
+ * Mirrors `rules.eligible_stream`: a real time window, a well-formed bundle,
+ * and a locker other than the owner (a stream the owner funds and can recover
+ * is no security).
+ */
+export function eligibleStream(datum: VestingDatum, ownerKey: string): boolean {
+  if (datum.startTime >= datum.endTime) return false;
+  if (datum.locker.kind === "key" && datum.locker.hash === ownerKey) return false;
+  try {
+    assertValidBundle(datum.vesting);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * What a stream is worth as collateral at `now`: the part of the asset still
+ * to vest, capped by what the UTxO really holds. Mirrors
+ * `rules.stream_remaining`.
+ */
+export function streamRemaining(
+  stream: Stream,
+  policyId: string,
+  assetName: string,
+  now: number,
+): bigint {
+  const total =
+    stream.datum.vesting.find((a) => a.policyId === policyId && a.assetName === assetName)
+      ?.total ?? 0n;
+  const left =
+    total - vestedQuantity(total, stream.datum.startTime, stream.datum.endTime, now);
+  const held = quantityOf(stream.utxo, unitOf(policyId, assetName));
+  const capped = left < held ? left : held;
+  return capped > 0n ? capped : 0n;
+}
+
+/** The account's collateral at `now`: `rules.collateral` over `streams`. */
+export function collateralOf(
+  streams: Stream[],
+  ownerKey: string,
+  policyId: string,
+  assetName: string,
+  now: number,
+): bigint {
+  return streams
+    .filter((s) => eligibleStream(s.datum, ownerKey))
+    .reduce((sum, s) => sum + streamRemaining(s, policyId, assetName, now), 0n);
+}
+
+/** Principal plus the fee, rounded up: `rules.advance_debt`. */
+export function advanceDebt(principal: bigint, feeBps: number): bigint {
+  const fee = (principal * BigInt(feeBps) + 9_999n) / 10_000n;
+  return principal + fee;
+}
+
+/** `rules.within_limit`. */
+export function withinLimit(debt: bigint, maxAdvanceBps: number, collateral: bigint): boolean {
+  return debt * 10_000n <= BigInt(maxAdvanceBps) * collateral;
+}
+
+/** The largest principal whose debt is within the limit (0 if none is). */
+export function maxPrincipal(collateral: bigint, params: Pick<Params, "maxAdvanceBps" | "feeBps">): bigint {
+  const cap = (BigInt(params.maxAdvanceBps) * collateral) / 10_000n;
+  // Debt is at least the principal, so the answer is at most `cap`; the
+  // rounded-up fee can push the closed form one or two over, so step down.
+  let p = (cap * 10_000n) / (10_000n + BigInt(params.feeBps));
+  while (p < cap && withinLimit(advanceDebt(p + 1n, params.feeBps), params.maxAdvanceBps, collateral)) p += 1n;
+  while (p > 0n && !withinLimit(advanceDebt(p, params.feeBps), params.maxAdvanceBps, collateral)) p -= 1n;
+  return p;
+}
+
+/** The terms of an advance, as pay_account will check them. */
+export type AdvancePlan = {
+  collateral: bigint;
+  debt: bigint;
+  /** The largest principal these streams allow at `now`. */
+  limit: bigint;
+  next: AccountState;
+};
+
+export type AdvanceInput = {
+  account: AccountScripts;
+  stateUtxo: UTxO;
+  state: AccountState;
+  /** The account's streams, read (not spent) as collateral. */
+  streams: Stream[];
+  settingsUtxo: UTxO;
+  params: Params;
+  ownerKey: string;
+  lender: { keyHash: string; address: string };
+  principal: bigint;
+  /** The validity range's lower bound: the on-chain "now". Use a slot start. */
+  validFrom: number;
+};
+
+/** The terms of an advance (spec §4.4) without building anything. */
+export function planAdvance(p: Omit<AdvanceInput, "account" | "stateUtxo" | "settingsUtxo">): AdvancePlan {
+  const { streamPolicyId: policyId, streamAssetName: assetName } = p.params;
+  const collateral = collateralOf(p.streams, p.ownerKey, policyId, assetName, p.validFrom);
+  return {
+    collateral,
+    debt: advanceDebt(p.principal, p.params.feeBps),
+    limit: maxPrincipal(collateral, p.params),
+    next: {
+      ...p.state,
+      lien: {
+        lenderKey: p.lender.keyHash,
+        lenderAddress: p.lender.address,
+        debt: advanceDebt(p.principal, p.params.feeBps),
+        policyId,
+        assetName,
+      },
+    },
+  };
+}
+
+/**
+ * Open an advance (spec §4.4): the lender pays the principal to the owner in
+ * the stream asset, in an output tagged with the account id, and the state
+ * takes a lien for principal plus fee. The streams and Settings are reference
+ * inputs, never spent. Owner and lender both sign; the lender pays.
+ */
+export function openAdvanceParts(p: AdvanceInput): { parts: PartEntry[]; plan: AdvancePlan } {
+  if (p.state.lien !== null) throw new Error("This account already has an open advance");
+  if (p.params.paused) throw new Error("Advances are paused in Settings");
+  if (p.principal <= 0n) throw new Error("The principal must be positive");
+  if (p.lender.address === p.state.ownerAddress) {
+    throw new Error("The lender must be paid at an address other than the owner's");
+  }
+  const plan = planAdvance(p);
+  if (p.principal > plan.limit) {
+    throw new Error(
+      `A principal of ${p.principal} is over the limit of ${plan.limit} (collateral ${plan.collateral})`,
+    );
+  }
+  const unit = unitOf(p.params.streamPolicyId, p.params.streamAssetName);
+  const parts: PartEntry[] = [
+    spend.plutus({
+      utxo: p.stateUtxo,
+      script: p.account.script,
+      redeemer: {
+        data: openAdvanceRedeemer(p.principal, p.lender.keyHash, p.lender.address),
+      },
+      label: "state",
+    }),
+    output({
+      address: p.stateUtxo.output.address,
+      value: { [p.account.nftUnit]: 1n },
+      datum: { type: "inline", data: accountStateToData(plan.next) },
+      label: "state",
+    }),
+    referenceInput({ utxo: p.settingsUtxo, label: "settings" }),
+    p.streams.map((s) => referenceInput({ utxo: s.utxo, label: "stream" })),
+    output({
+      address: p.state.ownerAddress,
+      value: { [unit]: p.principal },
+      datum: { type: "inline", data: accountTag(p.account.hash) },
+      label: "principal",
+    }),
+    validity({ from: p.validFrom }),
+    guard.pubKey({ keyHash: p.ownerKey }),
+    guard.pubKey({ keyHash: p.lender.keyHash }),
   ];
   return { parts, plan };
 }
