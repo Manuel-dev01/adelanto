@@ -301,6 +301,17 @@ async function main(): Promise<void> {
 }
 
 main().catch((err) => {
-  console.error(err instanceof Error ? err.message : err);
+  // The message, then what caused it (a ledger rejection carries the
+  // node's reasons there).
+  for (let e: unknown = err, depth = 0; e !== undefined && depth < 5; depth++) {
+    if (!(e instanceof Error)) {
+      console.error(typeof e === "string" ? e : JSON.stringify(e, null, 2));
+      break;
+    }
+    console.error(depth === 0 ? e.message : `caused by: ${e.message}`);
+    const details = (e as { details?: unknown }).details;
+    if (details !== undefined) console.error(JSON.stringify(details, (_, v) => (typeof v === "bigint" ? v.toString() : v), 2));
+    e = e.cause;
+  }
   process.exit(1);
 });
