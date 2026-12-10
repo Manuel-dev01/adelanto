@@ -69,12 +69,15 @@ pub fn stream_total(
   )
 }
 
-/// How much of `(policy, name)` left the streams of `own` in `tx`: what the
-/// spent streams held minus what their continuations hold. The vesting
-/// validator keeps each spent stream's remainder in an output with the same
-/// datum; only such outputs count as continuations. A new stream created in
-/// the same transaction does not, or a claim could hide what it releases in
-/// a stream its owner locked (and could later recover) and repay nothing.
+/// How much of `(policy, name)` left the streams of `own` in `tx`, measured
+/// per stream instance: the spent streams are grouped by `(address, datum)`,
+/// and each group releases what it held minus what outputs with that exact
+/// address and datum hold, never less than 0. The vesting validator keeps a
+/// spent stream's remainder in such an output (its continuation).
+///
+/// Counting per instance, capped at what each instance held, means value put
+/// into some other stream can never offset a release: neither a new stream,
+/// nor a copy of a stream the claimer spends and can cancel themselves.
 pub fn claimed(
   tx: Transaction,
   vesting_hash: ScriptHash,
@@ -85,22 +88,70 @@ pub fn claimed(
   let spent = tx.inputs
     |> list.map(fn(input) { input.output })
     |> list.filter(is_stream(_, vesting_hash, own))
-  let spent_datums = list.map(spent, fn(output) { output.datum })
-  let continuations = list.filter(
-    tx.outputs,
-    fn(output) {
-      is_stream(output, vesting_hash, own) && list.has(
-        spent_datums,
-        output.datum,
-      )
+  // One group per distinct (address, datum) instance among the spent streams.
+  let keys = list.unique(list.map(spent, fn(o) { (o.address, o.datum) }))
+  list.foldl(
+    keys,
+    0,
+    fn(key, acc) {
+      let (address, datum) = key
+      let same = fn(o: Output) { o.address == address && o.datum == datum }
+      let qty = fn(os: List<Output>) {
+        list.foldl(
+          list.filter(os, same),
+          0,
+          fn(o, n) { n + assets.quantity_of(o.value, policy, name) },
+        )
+      }
+      let out_of_group = qty(spent) - qty(tx.outputs)
+      // An instance can be credited with at most what it held: adding value
+      // to it (or to a re-created copy of it) never offsets another release.
+      if out_of_group > 0 {
+        acc + out_of_group
+      } else {
+        acc
+      }
     },
   )
-  stream_total(spent, vesting_hash, own, policy, name) - stream_total(
-    continuations,
-    vesting_hash,
-    own,
-    policy,
-    name,
+}
+
+/// Every asset released by the spent streams of `own`, per (address, datum)
+/// instance, counting only positive outflows (same capping as `claimed`).
+pub fn released_value(
+  tx: Transaction,
+  vesting_hash: ScriptHash,
+  own: ScriptHash,
+) -> Assets {
+  let spent = tx.inputs
+    |> list.map(fn(input) { input.output })
+    |> list.filter(is_stream(_, vesting_hash, own))
+  let keys = list.unique(list.map(spent, fn(o) { (o.address, o.datum) }))
+  list.foldl(
+    keys,
+    assets.zero,
+    fn(key, acc) {
+      let (address, datum) = key
+      let same = fn(o: Output) { o.address == address && o.datum == datum }
+      let total = fn(os: List<Output>) {
+        list.foldl(
+          list.filter(os, same),
+          assets.zero,
+          fn(o, v) { assets.merge(v, o.value) },
+        )
+      }
+      let diff = assets.merge(total(spent), assets.negate(total(tx.outputs)))
+      assets.reduce(
+        diff,
+        acc,
+        fn(p, n, q, a) {
+          if q > 0 {
+            assets.add(a, p, n, q)
+          } else {
+            a
+          }
+        },
+      )
+    },
   )
 }
 

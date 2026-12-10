@@ -76,7 +76,9 @@ Lien { lender_key: VerificationKeyHash, lender_address: Address, debt: Int,
 
 - A **stream of this account** is a UTxO whose payment credential is `Script(vesting_hash)` and whose **inline** datum decodes as a library `VestingDatum` with `beneficiary == Script(own)`.
 - `qty(o, p, n)` is the quantity of asset `(p, n)` in output `o`.
-- **`claimed(p, n)`** = Σ `qty(i, p, n)` over spent inputs that are streams of this account − Σ `qty(o, p, n)` over **continuations**: outputs that are streams of this account and whose datum equals the datum of a spent stream of this account. The library vesting validator already forces each spent stream's remainder back into an output with its datum (vesting spec §5.1), so this is exactly what left the streams. A new stream created in the same transaction is not a continuation and does not reduce `claimed` (R23).
+- A **stream instance** is the pair `(address, datum)` of a spent stream of this account. Spent streams with the same pair form one group `g`; `in_g` is what the group's inputs hold and `out_g` what outputs with exactly that address and datum hold (the library vesting validator puts each spent stream's remainder in such an output, its continuation, vesting spec §5.1).
+- **`claimed(p, n)`** = Σ over groups `g` of `max(0, qty(in_g, p, n) − qty(out_g, p, n))`. Each instance is credited at most what it held, so value put into any other output, a new stream or a copy of a stream the claimer can cancel, never offsets a release (R23, R24).
+- **`released`** = the same per-group sum over every asset: the value that left this account's streams.
 - **`paid(addr, p, n)`** = Σ `qty(o, p, n)` over outputs `o` with `o.address == addr` and `o.datum == InlineDatum(own)`. Only these **tagged** outputs count as payments by this account.
 - **`collateral(p, n, now)`** = Σ over reference inputs `r` that are streams of this account, have a well-formed schedule and bundle (`start_time < end_time`, `bundle_well_formed`), and whose `locker != VerificationKey(owner)`, of `min(total − vested_quantity(total, start_time, end_time, now), qty(r, p, n))`, where `total` is the bundle's entry for `(p, n)` (0 if absent).
 
@@ -120,7 +122,7 @@ The employer uses the library's `lockParts` with `beneficiary = Script(own)`, `v
 
 ### 5.1 Time
 
-`now` is the finite lower bound of the validity range, as in the library's vesting (vesting spec §5.2). Since `vested_quantity` is non-decreasing and the real slot is at or after the lower bound, collateral is never over-valued by the choice of `now`: more pay has vested at inclusion than at `now`, never less, so the remaining value is at most what was measured.
+`now` is the finite lower bound of the validity range, as in the library's vesting (vesting spec §5.2). The real slot is at or after the lower bound, and `vested_quantity` is non-decreasing, so a lower bound in the past values a stream at more than it still has to release: pay that has vested but not been claimed counts as collateral. That is acceptable: `collateral` is capped by what each UTxO really holds, vested-but-unclaimed pay is routed to the lender exactly like unvested pay, and the lender co-signs the advance with the validity range it chose.
 
 ### 5.2 Double satisfaction
 
@@ -134,7 +136,7 @@ Settings are read only on `OpenAdvance`, from the reference input that holds the
 
 - **I1. Pausing stops new risk but never traps money.** `paused` is read only by `OpenAdvance`. `Claim` does not read Settings at all, so neither a pause nor a missing or malformed Settings UTxO can block a claim.
 - **I2. The lender is never paid more than the debt.** The required repayment is `repay = min(max(claimed, 0), debt)`, the new debt is exactly `debt − repay`, and the debt never increases on `Claim`.
-- **I3. The worker is never short-changed.** When the lender triggers a claim, `owner_address` receives at least `claimed − repay` in tagged outputs. When the owner triggers it, the owner builds the transaction and receives the rest as they choose.
+- **I3. The worker is never short-changed.** When the lender triggers a claim, `owner_address` receives, in tagged outputs, everything the claim released less the repayment (every asset, not only the lien asset), and the state keeps its ada. When the owner triggers it, the owner builds the transaction and receives the rest as they choose.
 - **I4. One lien per account.** The account NFT is minted once (the seed is spent) into the state UTxO, and every spend of the state keeps it in exactly one continuation. `OpenAdvance` requires `lien == None`.
 - **I5. No double satisfaction.** Every required payment carries the account-id tag (§5.2). At open, `lender_address != owner_address`, so one output cannot count as both the repayment and the owner's share.
 - **I6. Settings are trusted only through the NFT given as a parameter**, never through a datum or redeemer.
@@ -152,7 +154,8 @@ Settings are read only on `OpenAdvance`, from the reference input that holds the
 - **Inflated collateral.** Datum totals are not checked against value by the vesting contract (vesting spec I7, off-chain only). `collateral` takes the minimum of the schedule's remainder and the real quantity. (I9)
 - **Malformed streams as collateral.** A stream with `start_time >= end_time` or a malformed bundle can never be claimed, so it counts as 0.
 - **Self-funded collateral.** A stream whose locker is the owner's own key could be recovered by the owner after `recovery_time`, bypassing the lien, so it counts as 0.
-- **Hiding a release in a new stream.** Under a lien, a claim could release pay and lock it in the same transaction into a new stream to the account that the owner locks (and could later recover). Only continuations, outputs carrying a spent stream's datum, count against `claimed`, so the release is still owed to the lender. An output that copies a spent stream's datum stays under that stream's terms: only the account (routed) or the original locker after `recovery_time` can take it. (I2)
+- **Hiding a release in another stream.** Under a lien, a claim could release pay and lock it, in the same transaction, into a stream to the account that the claimer can get back: a new stream they lock, or a copy of a decoy stream they spend in the same transaction (one with a malformed bundle nobody can claim, which its locker can cancel at once). `claimed` is measured per stream instance and credits each instance at most what it held, so neither offsets the release. Value added to a copy of a genuine stream stays under that stream's terms. (I2)
+- **A lender-triggered claim taking the owner's pay.** When the owner does not sign, every asset released goes to the owner (tagged) except the repayment, the state's ada cannot go down, and the transaction may spend only the state, this account's streams and UTxOs at the lender's key. So the lender cannot keep other assets, drain the state, or use the account's withdraw-0 to authorize some other contract that trusts `Script(own)`. (I3)
 - **Claiming during an advance.** `OpenAdvance` rejects a transaction that spends any stream of this account, so the collateral cannot move in the transaction that values it.
 - **Retargeting a debt.** The lien pins the debt's asset; a Settings change applies to new advances only.
 - **Forged Settings.** Only the parameter NFT is accepted, and the library reader requires it in a reference input holding only that NFT and ada. (I6)
@@ -162,8 +165,9 @@ Settings are read only on `OpenAdvance`, from the reference input that holds the
 ### Assumptions / out of scope
 
 - **Employer recovery.** After a stream's `recovery_time`, its locker can recover whatever is still unclaimed, without routing. A lender with an open lien should claim (it may trigger claims itself) before then. A permissionless keeper is future work.
-- **Locker trust.** Only streams with `locker != VerificationKey(owner)` count, but the owner could still control another locker key. The lender co-signs every advance and sees the exact reference inputs, so vetting the employer behind each stream is the lender's job, off-chain.
-- **New streams to the account.** Anyone can create a new stream with this account as beneficiary. That only locks their own funds; later claims of it are routed like any other. Inside a claim, a new stream is not a continuation, so it cannot reduce `claimed`.
+- **Locker trust.** Only streams with `locker != VerificationKey(owner)` count, but the owner could still control another locker key or a script locker (a 1-of-1 native script, for example). The lender co-signs every advance and sees the exact reference inputs, so vetting the employer behind each stream is the lender's job, off-chain.
+- **New streams to the account.** Anyone can create a new stream with this account as beneficiary. That only locks their own funds; later claims of it are routed like any other. Inside a claim it cannot reduce `claimed` (see above).
+- **No direct repayment.** The debt falls only through claims. If the employer recovers the streams, the lien stays. The owner can still repay by locking their own funds in a fully vested stream to the account and claiming it.
 - **Value.** With ada as the stream asset, the debt is in ada and its value moves. The demo uses a clearly labelled test stablecoin.
 - **Accounts are permanent.** There is no close or burn in this version: closing could strand streams that name the account.
 - **Pay-advance regulation** differs by country and is out of scope.
@@ -203,8 +207,9 @@ Let `c = max(claimed(L.policy, L.name), 0)` and `repay = min(c, L.debt)`.
 - **C10.** `owner` or `L.lender_key` signs.
 - **C11.** `paid(L.lender_address, L.policy, L.name) >= repay`.
 - **C12.** `st'.lien == None` if `L.debt − repay == 0`, else `Some(L with debt = L.debt − repay)`.
-- **C13.** If `owner` does not sign: `paid(st.owner_address, L.policy, L.name) >= c − repay`.
-- **C23.** The transaction may also create new streams of this account; they are not continuations, so they do not change `c`.
+- **C13.** If `owner` does not sign: for every asset `(p, n, q)` in `released`, `paid(st.owner_address, p, n) >= q − repay` for the lien asset and `>= q` for any other; the state continuation holds at least the ada of the state input; and every spent input is the state, a stream of this account, or at the payment credential `VerificationKey(L.lender_key)`.
+- **C23.** The transaction may also create new streams of this account; they hold no spent stream's instance, so they do not change `c`.
+- **C24.** A lender-triggered claim may release assets other than the lien asset, as long as the owner receives them (C13).
 
 ### 8.7 `spend` / `OpenAdvance { principal, lender_key, lender_address }`
 
@@ -222,7 +227,7 @@ With `P` the Settings params and `debt = principal + ceil(principal × P.fee_bps
 
 ## 9. Soundness (must reject)
 
-Each item is an adversarial test in `on-chain/validators/pay_account.test.ak` (R1–R8) or `on-chain/validators/advance.test.ak` (R9–R23).
+Each item is an adversarial test in `on-chain/validators/pay_account.test.ak` (R1–R8), `on-chain/validators/advance.test.ak` (R9–R23) or `on-chain/validators/escape.test.ak` (R24–R28).
 
 - **R1.** `Open` without spending `seed`. (¬C1)
 - **R2.** `Open` minting 2, minting a second asset name, or burning. (¬C2)
@@ -247,6 +252,11 @@ Each item is an adversarial test in `on-chain/validators/pay_account.test.ak` (R
 - **R21.** `OpenAdvance` with debt one unit above the limit; with collateral from an under-funded stream, a malformed stream, a stream whose locker is the owner, or a stream for another beneficiary. (¬C21, I9)
 - **R22.** `OpenAdvance` recording a lien with a different debt, lender, or asset. (¬C22)
 - **R23.** `Claim` with a lien that locks what it releases into a new stream to this account (one the owner locks) and repays nothing. (¬C11, I2)
+- **R24.** `Claim` with a lien that also cancels a decoy stream of the account and puts what it releases into an output with the decoy's datum, so `claimed` would read 0; also with the decoy pre-funded and grown. (¬C11, I2)
+- **R25.** The same decoy trick in a lender-triggered claim, keeping the owner's share. (¬C13, I3)
+- **R26.** A lender-triggered claim that pays itself an asset other than the lien asset. (¬C13, I3)
+- **R27.** A lender-triggered claim that lowers the ada in the state UTxO. (¬C13)
+- **R28.** A lender-triggered claim that also spends an input of another contract. (¬C13)
 
 ### Properties (fuzzed)
 

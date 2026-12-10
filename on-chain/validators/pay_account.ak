@@ -14,7 +14,7 @@ use aiken/collection/dict
 use aiken/collection/list
 use aiken/crypto.{ScriptHash, VerificationKeyHash}
 use aiken/interval.{Finite}
-use cardano/address.{Credential, Script}
+use cardano/address.{Credential, Script, VerificationKey}
 use cardano/assets.{AssetName, PolicyId}
 use cardano/certificate.{Certificate}
 use cardano/transaction.{
@@ -108,13 +108,41 @@ validator pay_account(
             expect next_state.lien == expected
             // Someone other than the owner built this claim: the owner's
             // share must reach them, tagged.
-            owner_signed || rules.paid(
-              tx.outputs,
-              state.owner_address,
-              own,
-              lien.policy,
-              lien.name,
-            ) >= rules.released(claimed) - repay
+            owner_signed || and {
+              // The lender spends nothing but the state, this account's
+              // streams and its own key's UTxOs (so the withdraw-0 cannot
+              // authorize any other contract that trusts Script(own)).
+              list.all(
+                tx.inputs,
+                fn(input) {
+                  input.output_reference == own_ref || rules.is_stream(
+                    input.output,
+                    vesting_hash,
+                    own,
+                  ) || input.output.address.payment_credential == VerificationKey(
+                    lien.lender_key,
+                  )
+                },
+              ),
+              // The state's ada is not the lender's.
+              assets.lovelace_of(next.value) >= assets.lovelace_of(
+                own_input.output.value,
+              ),
+              // Every asset released goes to the owner, tagged, except the
+              // repayment in the lien asset.
+              list.all(
+                assets.flatten(rules.released_value(tx, vesting_hash, own)),
+                fn(entry) {
+                  let (p, n, q) = entry
+                  let need = if p == lien.policy && n == lien.name {
+                    q - repay
+                  } else {
+                    q
+                  }
+                  rules.paid(tx.outputs, state.owner_address, own, p, n) >= need
+                },
+              ),
+            }
           }
         }
 
