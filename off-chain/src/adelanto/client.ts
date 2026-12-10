@@ -1,5 +1,6 @@
 import {
   type BuiltTx,
+  cst,
   deserializeAddress,
   networkConfig,
   type NetworkInput,
@@ -38,9 +39,23 @@ export type AdelantoInput = {
   settings: SettingsRef;
 };
 
-/** The payment key hash behind a wallet's change address. */
+/**
+ * An address in bech32. A CIP-30 wallet answers `getChangeAddress()` with the
+ * address bytes in hex; Mesh wallets already answer in bech32.
+ */
+export function toBech32Address(address: string): string {
+  if (!/^[0-9a-fA-F]+$/.test(address)) return address;
+  const parsed = cst.Address.fromString(address);
+  if (parsed === null) throw new Error(`Not an address: ${address}`);
+  return parsed.toBech32();
+}
+
+/**
+ * The payment key hash behind a wallet's change address, and that address in
+ * bech32 (a CIP-30 api answers in hex).
+ */
 export async function walletKeyHash(wallet: TxWallet): Promise<{ keyHash: string; address: string }> {
-  const address = await wallet.getChangeAddress();
+  const address = toBech32Address(await wallet.getChangeAddress());
   const { pubKeyHash } = deserializeAddress(address);
   if (!pubKeyHash) throw new Error("The wallet's change address has no payment key");
   return { keyHash: pubKeyHash, address };
