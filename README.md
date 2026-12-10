@@ -48,16 +48,17 @@ just build-off-chain
 just test-off-chain
 ```
 
-## contracts-library (beta)
+## Adelanto on the contracts-library (beta)
 
-The gift card is gated by a **Settings** instance from IOG's [contracts-library](https://github.com/input-output-hk/contracts-library): while its `pause_protocol` flag is `true`, no gift card can be redeemed. The Settings validator ships precompiled in `@contracts-library/meshjs`, so it isn't in `blueprint/plutus.json`. Drive it from the off-chain component, launching Settings before creating any gift card:
+The protocol, Adelanto, streams pay through the library's **linear vesting** to a worker's **Pay Account** and reads its parameters from a library **Settings** instance. See [`spec/adelanto.md`](spec/adelanto.md). The vesting and Settings validators ship precompiled in `@contracts-library/meshjs`, so they aren't in `blueprint/plutus.json`. Drive the protocol from the off-chain component (wallets in `off-chain/.env.local`, see `off-chain/.env.example`):
 
 ```bash
-just -f off-chain/Justfile settings-init          # launch Settings (unpaused); saves settings.json
-just -f off-chain/Justfile create <name> <lovelace>
-just -f off-chain/Justfile pause                  # redeeming now fails
-just -f off-chain/Justfile unpause
-just -f off-chain/Justfile redeem <create-tx-hash>
+just -f off-chain/Justfile settings-init          # launch Settings; saves adelanto.json
+just -f off-chain/Justfile mint-tusd 10000        # test token for the employer
+just -f off-chain/Justfile open-account           # the worker's Pay Account
+just -f off-chain/Justfile stream 1000 15         # 1,000 tUSD over 15 minutes
+just -f off-chain/Justfile claim                  # claim what has vested
+just -f off-chain/Justfile status
 ```
 
 The library is pre-release and not audited: its behavior and script hashes may change between v0.x versions.
@@ -72,9 +73,9 @@ just test-integration
 
 ## Network
 
-The active network is controlled by a single variable — `CARDANO_NETWORK` in [`.env`](.env) — which every component reads at runtime. This project is generated for **preview**:
+The active network is controlled by a single variable — `CARDANO_NETWORK` in [`.env`](.env) — which every component reads at runtime. This project targets **preprod**:
 
 ```bash
-CARDANO_NETWORK=preview
+CARDANO_NETWORK=preprod
 ```
 To target a different network, edit that one line to `preview`, `preprod`, or `mainnet` and re-run your component's `just` task. Public networks also require a provider API key (e.g. Blockfrost) — set it alongside `CARDANO_NETWORK` in `.env`.

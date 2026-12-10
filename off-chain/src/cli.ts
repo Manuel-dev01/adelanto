@@ -1,244 +1,263 @@
-import { getBundledValidators, hasBundledBlueprint } from "./contract.js";
+import type { BuiltTx, MeshWallet } from "@meshsdk/core";
+import { vestedQuantity } from "@contracts-library/meshjs";
+
+import { Adelanto, walletKeyHash } from "./adelanto/client.js";
+import type { Params } from "./adelanto/data.js";
+import { quantityOf, unitOf } from "./adelanto/parts.js";
+import { hasPayAccount } from "./adelanto/scripts.js";
+import { AdelantoSettings, launchAdelantoSettings } from "./adelanto/settings.js";
+import { TEST_USD_NAME, testUsdPolicy } from "./adelanto/test-asset.js";
 import {
-  createGiftCardContractFromEnv,
-  createWalletFromEnv,
+  type ChainEnv,
+  createProvider,
+  createWallet,
   DEPLOYMENT_FILE,
-  type GiftCardEnv,
+  type Deployment,
   loadDeployment,
   loadEnv,
+  type Provider,
+  type Role,
   resolveNetwork,
+  roleMnemonic,
   saveDeployment,
   topupOnDevnet,
   waitForTx,
-  waitUntil,
 } from "./node.js";
-import { launchSettings } from "./settings.js";
 
-// Runnable entry point for `just dev` / `npm start` and the Settings and gift
-// card commands. It submits real transactions when the blueprint is bundled and
-// the required environment variables are present, and degrades to guidance
-// otherwise. The blueprint is bundled from ../blueprint/plutus.json before this
-// runs (the npm "pre" hooks call scripts/bundle-blueprint.mjs).
+// The Adelanto command line (spec/adelanto.md §4). Each command builds,
+// signs with the wallet of the role that acts, submits, and waits. Connection
+// details come from ../.env (a running devnet, else Blockfrost); wallets from
+// MNEMONIC (admin), EMPLOYER_MNEMONIC, WORKER_MNEMONIC and LENDER_MNEMONIC in
+// .env.local. On a devnet every wallet used is topped up from the faucet.
 //
-//   npm start                                 # status: blueprint + env + settings
-//   npx tsx src/cli.ts settings-init [delayMs] # launch the Settings instance
-//   npx tsx src/cli.ts pause | unpause         # propose + apply the pause flag
-//   npx tsx src/cli.ts create <name> <lovelace>
-//   npx tsx src/cli.ts redeem <createTxHash>
+//   npx tsx src/cli.ts status
+//   npx tsx src/cli.ts settings-init [maxAdvanceBps] [feeBps] [applyDelayMs]
+//   npx tsx src/cli.ts mint-tusd <amount>
+//   npx tsx src/cli.ts open-account [name]
+//   npx tsx src/cli.ts stream <amount> <minutes> [name]
+//   npx tsx src/cli.ts claim [name] [--as lender]
 
-async function printStatus(): Promise<void> {
-  if (!hasBundledBlueprint()) {
-    console.log("No blueprint bundled.");
-    console.log(
-      "Build the on-chain component first:  just -f ../on-chain/Justfile build",
-    );
-    return;
+type Context = {
+  env: ChainEnv;
+  provider: Provider;
+  network: Awaited<ReturnType<typeof resolveNetwork>>;
+  wallet: (role: Role) => Promise<MeshWallet>;
+};
+
+async function connect(): Promise<Context> {
+  if (!hasPayAccount()) {
+    throw new Error("No pay_account in the blueprint. Build on-chain first: just build");
   }
-
-  const { giftCard, redeem } = getBundledValidators();
-  console.log("Bundled on-chain blueprint:");
-  console.log(`  gift_card (mint):  ${giftCard.length} hex chars`);
-  console.log(`  redeem    (spend): ${redeem.length} hex chars`);
-  console.log("");
-
-  const env = loadEnv();
-  if (!env.ok) {
-    console.log("To submit transactions, set the following (see .env.example):");
-    for (const key of env.missing) console.log(`  - ${key}`);
-    return;
+  const result = loadEnv();
+  if (!result.ok) {
+    throw new Error(`Missing configuration: ${result.missing.join(", ")}. See .env.example.`);
   }
-
-  const deployment = loadDeployment();
-  if (deployment === null) {
-    console.log("Environment ready. No Settings instance yet; launch one with:");
-    console.log("  npx tsx src/cli.ts settings-init");
-    return;
-  }
-  const { settings } = await createGiftCardContractFromEnv({ env: env.env, deployment });
-  try {
-    const state = await settings.read();
-    console.log(`Settings: pause_protocol = ${state.paused}`);
-    if (state.pending) {
-      const at = new Date(state.pending.applyAfter).toISOString();
-      console.log(`  pending: pause_protocol = ${state.pending.paused} (apply after ${at})`);
+  const { env } = result;
+  const provider = createProvider(env.provider);
+  const network = await resolveNetwork(env, provider);
+  const wallets = new Map<Role, MeshWallet>();
+  const wallet = async (role: Role) => {
+    let w = wallets.get(role);
+    if (w === undefined) {
+      w = await createWallet(provider, roleMnemonic(role), env.networkId);
+      wallets.set(role, w);
+      const address = await w.getChangeAddress();
+      if (await topupOnDevnet(provider, address, "10000")) {
+        await topupOnDevnet(provider, address, "10"); // a small UTxO for collateral
+        console.log(`Funded the ${role} (${address.slice(0, 20)}…) from the devnet faucet.`);
+      }
     }
-  } catch (err) {
-    console.log(err instanceof Error ? err.message : String(err));
-  }
+    return w;
+  };
+  return { env, provider, network, wallet };
 }
 
-function requireEnv(): GiftCardEnv {
-  if (!hasBundledBlueprint()) {
-    throw new Error(
-      "No blueprint bundled. Build on-chain first: " +
-        "just -f ../on-chain/Justfile build",
-    );
-  }
-  const env = loadEnv();
-  if (!env.ok) {
-    throw new Error(
-      `Missing required configuration: ${env.missing.join(", ")}. ` +
-        "See .env.example.",
-    );
-  }
-  return env.env;
-}
-
-async function connect() {
-  const env = requireEnv();
+function requireDeployment(): Deployment {
   const deployment = loadDeployment();
   if (deployment === null) {
-    throw new Error(
-      `No Settings instance (${DEPLOYMENT_FILE} missing). Launch one first: ` +
-        "npx tsx src/cli.ts settings-init",
-    );
+    throw new Error(`No ${DEPLOYMENT_FILE}. Launch Settings first: just settings-init`);
   }
-  return createGiftCardContractFromEnv({ env, deployment });
+  return deployment;
 }
 
-async function settingsInit(applyDelay: number): Promise<void> {
-  const env = requireEnv();
-  const { wallet, provider } = await createWalletFromEnv(env);
+async function client(ctx: Context, deployment: Deployment) {
+  const admin = await ctx.wallet("admin");
+  const settings = new AdelantoSettings({
+    provider: ctx.provider,
+    wallet: admin,
+    network: ctx.network,
+    deployment: deployment.settings,
+  });
+  const adelanto = new Adelanto({ provider: ctx.provider, network: ctx.network, settings: settings.ref });
+  return { settings, adelanto };
+}
 
-  // On a local devnet, top the wallet up from the faucet so a fresh wallet has
-  // funds + collateral. Amount is in ADA. No-op (and not needed) on Blockfrost.
-  const address = await wallet.getChangeAddress();
-  if (await topupOnDevnet(provider, address, "10000")) {
-    console.log(`Funded ${address.slice(0, 20)}… from the devnet faucet.`);
+async function send(ctx: Context, built: BuiltTx, wallet: MeshWallet, label: string): Promise<string> {
+  await built.sign();
+  await built.submit();
+  await waitForTx(ctx.provider, built.txHash, await wallet.getChangeAddress());
+  console.log(`${label}\n  tx: ${built.txHash}`);
+  return built.txHash;
+}
+
+function account(deployment: Deployment, name: string) {
+  const params = deployment.accounts[name];
+  if (params === undefined) {
+    throw new Error(`No account "${name}" in ${DEPLOYMENT_FILE}. Open one: just open-account ${name}`);
   }
+  return params;
+}
 
-  const { built, deployment } = await launchSettings({
-    provider,
-    wallet,
-    network: await resolveNetwork(env, provider),
+const format = (q: bigint, unit: string) => (unit === "lovelace" ? `${q} lovelace` : `${q} tUSD`);
+
+async function settingsInit(maxAdvanceBps: number, feeBps: number, applyDelay: number) {
+  const ctx = await connect();
+  const admin = await ctx.wallet("admin");
+  const { keyHash } = await walletKeyHash(admin);
+  const params: Params = {
+    paused: false,
+    maxAdvanceBps,
+    feeBps,
+    streamPolicyId: testUsdPolicy(keyHash).policyId,
+    streamAssetName: TEST_USD_NAME,
+  };
+  const { built, deployment } = await launchAdelantoSettings({
+    provider: ctx.provider,
+    wallet: admin,
+    network: ctx.network,
+    params,
     applyDelay,
   });
-  await built.sign();
-  await built.submit();
-  const { txHash } = built;
-  await waitForTx(provider, txHash, address);
-  saveDeployment(deployment);
-
-  console.log("Settings launched with pause_protocol = false.");
-  console.log(`  tx: ${txHash}`);
-  console.log(`  saved to ${DEPLOYMENT_FILE}; gift cards are bound to it.`);
+  await send(ctx, built, admin, "Settings launched.");
+  saveDeployment({ network: ctx.env.network, settings: deployment, accounts: {} });
+  console.log(`  stream asset: tUSD (${params.streamPolicyId}${TEST_USD_NAME})`);
+  console.log(`  max advance: ${maxAdvanceBps} bps, fee: ${feeBps} bps; saved to ${DEPLOYMENT_FILE}`);
 }
 
-async function setPaused(paused: boolean): Promise<void> {
-  const { settings, provider, wallet } = await connect();
-  const address = await wallet.getChangeAddress();
+async function mintTusd(amount: bigint) {
+  const ctx = await connect();
+  const deployment = requireDeployment();
+  const { adelanto } = await client(ctx, deployment);
+  const admin = await ctx.wallet("admin");
+  const employer = await ctx.wallet("employer");
+  const to = await employer.getChangeAddress();
+  await send(ctx, await adelanto.mintTestUsd(admin, amount, to), admin, `Minted ${amount} tUSD to the employer.`);
+}
 
-  // The settings validator rejects a proposal that doesn't change the value.
-  const state = await settings.read();
-  if (state.paused === paused && state.pending === null) {
-    console.log(`Already pause_protocol = ${paused}; nothing to do.`);
+async function openAccount(name: string) {
+  const ctx = await connect();
+  const deployment = requireDeployment();
+  const { adelanto } = await client(ctx, deployment);
+  const worker = await ctx.wallet("worker");
+  const { built, params } = await adelanto.openAccount(worker);
+  await send(ctx, built, worker, `Pay Account "${name}" opened.`);
+  deployment.accounts[name] = params;
+  saveDeployment(deployment);
+  const scripts = adelanto.account(params);
+  console.log(`  account id: ${scripts.hash}\n  state address: ${scripts.stateAddress}`);
+}
+
+async function stream(amount: bigint, minutes: number, name: string) {
+  const ctx = await connect();
+  const deployment = requireDeployment();
+  const { adelanto, settings } = await client(ctx, deployment);
+  const employer = await ctx.wallet("employer");
+  const { params } = await settings.read();
+  const scripts = adelanto.account(account(deployment, name));
+  const start = await adelanto.now();
+  const end = start + minutes * 60_000;
+  const built = await adelanto.stream(employer, {
+    accountHash: scripts.hash,
+    asset: params,
+    total: amount,
+    startTime: start,
+    endTime: end,
+    // The employer can recover unclaimed pay one day after the stream ends.
+    recoveryTime: end + 24 * 60 * 60_000,
+  });
+  await send(ctx, built, employer, `Streaming ${amount} to "${name}" until ${new Date(end).toISOString()}.`);
+}
+
+async function claim(name: string, role: "owner" | "lender") {
+  const ctx = await connect();
+  const deployment = requireDeployment();
+  const { adelanto, settings } = await client(ctx, deployment);
+  const wallet = await ctx.wallet(role === "owner" ? "worker" : "lender");
+  const { params } = await settings.read();
+  const { built, plan } = await adelanto.claim(wallet, account(deployment, name), params, role);
+  const unit = unitOf(params.streamPolicyId, params.streamAssetName);
+  await send(ctx, built, wallet, `Claimed ${format(plan.claimed, unit)} from "${name}".`);
+  if (plan.repay > 0n) console.log(`  to the lender: ${format(plan.repay, unit)}`);
+  console.log(`  to the worker: ${format(plan.ownerShare, unit)}`);
+  console.log(plan.next.lien ? `  debt left: ${plan.next.lien.debt}` : "  no lien");
+}
+
+async function status() {
+  if (!hasPayAccount()) {
+    console.log("No pay_account in the blueprint yet. Build it first: just build");
     return;
   }
-
-  let applyAfter: number;
-  if (state.pending?.paused === paused) {
-    applyAfter = state.pending.applyAfter;
-    console.log(`pause_protocol = ${paused} is already proposed; applying it.`);
-  } else {
-    const proposal = await settings.proposePaused(paused);
-    await proposal.built.sign();
-    await proposal.built.submit();
-    const proposeTx = proposal.built.txHash;
-    console.log(`Proposed pause_protocol = ${paused}.`);
-    console.log(`  tx: ${proposeTx}`);
-    await waitForTx(provider, proposeTx, address);
-    applyAfter = proposal.applyAfter;
+  const deployment = loadDeployment();
+  if (deployment === null) {
+    console.log(`No ${DEPLOYMENT_FILE} yet. Launch Settings first: just settings-init`);
+    return;
   }
-
-  console.log(`Waiting until ${new Date(applyAfter).toISOString()} to apply it…`);
-  await waitUntil(provider, applyAfter);
-
-  const apply = await settings.apply();
-  await apply.sign();
-  await apply.submit();
-  const applyTx = apply.txHash;
-  await waitForTx(provider, applyTx, address);
-  console.log(`Applied: pause_protocol = ${paused}.`);
-  console.log(`  tx: ${applyTx}`);
-}
-
-async function create(tokenName: string, lovelace: string): Promise<void> {
-  const { contract, wallet, provider } = await connect();
-
-  const address = await wallet.getChangeAddress();
-  const topped = await topupOnDevnet(provider, address, "10000"); // 10,000 ADA
-  if (topped) console.log(`Funded ${address.slice(0, 20)}… from the devnet faucet.`);
-
-  const built = await contract.createGiftCard(tokenName, { lovelace: BigInt(lovelace) });
-  await built.sign(); // the wallet signs
-  await built.submit();
-  const { txHash } = built;
-  await waitForTx(provider, txHash, address);
-
-  console.log(`Gift card "${tokenName}" created.`);
-  console.log(`  tx: ${txHash}`);
-  console.log("Redeem it with:");
-  console.log(`  npx tsx src/cli.ts redeem ${txHash}`);
-}
-
-async function redeem(createTxHash: string): Promise<void> {
-  const { contract, provider, wallet } = await connect();
-
-  const giftCardUtxo = await contract.getGiftCardUtxo(createTxHash);
-  if (giftCardUtxo === undefined) {
-    throw new Error(
-      `No gift-card UTxO (output with an inline datum) found in tx ${createTxHash}.`,
-    );
+  const ctx = await connect();
+  const { adelanto, settings } = await client(ctx, deployment);
+  const { params, pending } = await settings.read();
+  const unit = unitOf(params.streamPolicyId, params.streamAssetName);
+  console.log(`Settings (${settings.ref.policyId}):`);
+  console.log(`  paused: ${params.paused}, max advance: ${params.maxAdvanceBps} bps, fee: ${params.feeBps} bps`);
+  if (pending) console.log(`  pending change, applicable after ${new Date(pending.applyAfter).toISOString()}`);
+  const now = await adelanto.now();
+  for (const [name, params_] of Object.entries(deployment.accounts)) {
+    const scripts = adelanto.account(params_);
+    const { state } = await adelanto.fetchState(params_);
+    console.log(`Account "${name}" (${scripts.hash}):`);
+    console.log(state.lien ? `  lien: owes ${state.lien.debt} to ${state.lien.lenderAddress}` : "  no lien");
+    for (const s of await adelanto.fetchStreams(scripts.hash)) {
+      const total = s.datum.vesting.find((a) => unitOf(a.policyId, a.assetName) === unit)?.total ?? 0n;
+      const held = quantityOf(s.utxo, unit);
+      const vested = vestedQuantity(total, s.datum.startTime, s.datum.endTime, now);
+      console.log(
+        `  stream ${s.utxo.input.txHash.slice(0, 10)}…: ${held} locked, ${vested}/${total} vested, ends ${new Date(s.datum.endTime).toISOString()}`,
+      );
+    }
   }
-
-  const built = await contract.redeemGiftCard(giftCardUtxo);
-  await built.sign();
-  await built.submit();
-  const { txHash } = built;
-  await waitForTx(provider, txHash, await wallet.getChangeAddress());
-
-  console.log("Gift card redeemed; assets released to your wallet.");
-  console.log(`  tx: ${txHash}`);
 }
 
 async function main(): Promise<void> {
-  const [command, ...args] = process.argv.slice(2);
+  const [command, ...rest] = process.argv.slice(2);
+  const flags = new Set(rest.filter((a) => a.startsWith("--")));
+  const args = rest.filter((a) => !a.startsWith("--"));
+  const asLender = flags.has("--as") || rest.includes("lender");
+  const positional = args.filter((a) => a !== "lender");
 
   switch (command) {
     case undefined:
     case "status":
-      await printStatus();
+      await status();
       break;
-    case "settings-init": {
-      const delay = Number(args[0] ?? "0");
-      if (!Number.isSafeInteger(delay) || delay < 0) {
-        throw new Error("usage: settings-init [applyDelayMs]");
-      }
-      await settingsInit(delay);
+    case "settings-init":
+      await settingsInit(Number(args[0] ?? 5000), Number(args[1] ?? 200), Number(args[2] ?? 0));
       break;
-    }
-    case "pause":
-      await setPaused(true);
+    case "mint-tusd":
+      if (args[0] === undefined) throw new Error("usage: mint-tusd <amount>");
+      await mintTusd(BigInt(args[0]));
       break;
-    case "unpause":
-      await setPaused(false);
+    case "open-account":
+      await openAccount(args[0] ?? "worker");
       break;
-    case "create":
-      if (args.length < 2) {
-        throw new Error("usage: create <tokenName> <lovelace>");
-      }
-      await create(args[0]!, args[1]!);
+    case "stream":
+      if (args.length < 2) throw new Error("usage: stream <amount> <minutes> [account]");
+      await stream(BigInt(args[0]!), Number(args[1]), args[2] ?? "worker");
       break;
-    case "redeem":
-      if (args.length < 1) {
-        throw new Error("usage: redeem <createTxHash>");
-      }
-      await redeem(args[0]!);
+    case "claim":
+      await claim(positional[0] ?? "worker", asLender ? "lender" : "owner");
       break;
     default:
       throw new Error(
-        `Unknown command "${command}". ` +
-          "Use: status | settings-init | pause | unpause | create | redeem",
+        `Unknown command "${command}". Use: status | settings-init | mint-tusd | open-account | stream | claim`,
       );
   }
 }
