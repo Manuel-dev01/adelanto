@@ -13,7 +13,8 @@ import { AdelantoSettings, launchAdelantoSettings } from "./settings.js";
 import { TEST_USD_NAME, testUsdPolicy } from "./test-asset.js";
 
 // End-to-end lifecycle of Adelanto on a local Yaci devnet (spec/adelanto.md
-// §4): Settings, tUSD, open a Pay Account, stream to it, claim through it.
+// §4): Settings, tUSD, open a Pay Account, stream to it, claim through it,
+// take an advance, repay it from routed claims (owner- then lender-triggered).
 // Runs only when a devnet is up (INDEXER_URL) and the blueprint carries
 // pay_account; the devnet component's `just test` provides both. Under
 // CARDANO_INIT_REQUIRE_DEVNET a skip with a live devnet is a failure.
@@ -48,7 +49,7 @@ async function poll<T>(fn: () => Promise<T>, ok: (v: T) => boolean, tries = 90):
 }
 
 (canRun ? describe : describe.skip)("Adelanto on a Yaci devnet", () => {
-  it("streams pay to a Pay Account and claims it through the account", async () => {
+  it("runs a Pay Account through stream, claim, advance and repayment", async () => {
     const provider = new YaciProvider(indexerUrl, adminUrl);
 
     // Fresh throwaway wallets, funded by the devnet faucet (amounts in ADA).
@@ -165,5 +166,66 @@ async function poll<T>(fn: () => Promise<T>, ok: (v: T) => boolean, tries = 90):
       1_000n - claim.plan.claimed,
     );
     expect((await adelanto.fetchState(opened.params)).state.lien).toBeNull();
-  }, 600_000);
+
+    // ---- Advance: a lender pays the worker now against the unvested pay.
+    const lender = await newWallet(["10", "1000"]);
+    await send(adelanto.mintTestUsd(employer.wallet, 5_000n, lender.address), employer.address);
+    expect(await balance(lender.address, unit)).toBe(5_000n);
+
+    const quote = await adelanto.quoteAdvance(opened.params);
+    expect(quote.collateral).toBeGreaterThan(0n);
+    expect(quote.limit).toBeGreaterThan(0n);
+    // A little under the limit, since the limit falls as time passes.
+    const principal = (quote.limit * 9n) / 10n;
+    const advance = await adelanto.advance(lender.wallet, opened.params, principal);
+    const workerBefore = await balance(worker.address, unit);
+    await advance.built.sign({ signers: [lender.wallet, worker.wallet] });
+    await advance.built.submit();
+    await waitForTx(provider, advance.built.txHash, worker.address);
+
+    expect(await balance(worker.address, unit)).toBe(workerBefore + principal);
+    const debt = advance.plan.debt;
+    expect(debt).toBeGreaterThan(principal);
+    const lien = (await adelanto.fetchState(opened.params)).state.lien;
+    expect(lien).toMatchObject({ lenderKey: (await walletKeyHash(lender.wallet)).keyHash, debt });
+    const lenderAfterAdvance = await balance(lender.address, unit);
+
+    // A second advance on the same account is refused off-chain (and on-chain).
+    await expect(adelanto.advance(lender.wallet, opened.params, 1n)).rejects.toThrow(/already/);
+
+    // ---- The worker claims: everything released goes to the lender first.
+    await wait(10_000);
+    const routed = await adelanto.claim(worker.wallet, opened.params, params);
+    expect(routed.plan.repay).toBe(routed.plan.claimed);
+    expect(routed.plan.ownerShare).toBe(0n);
+    expect(routed.plan.next.lien?.debt).toBe(debt - routed.plan.repay);
+    await send(routed.built, worker.address);
+    expect(await balance(lender.address, unit)).toBe(lenderAfterAdvance + routed.plan.repay);
+    expect((await adelanto.fetchState(opened.params)).state.lien?.debt).toBe(
+      debt - routed.plan.repay,
+    );
+
+    // ---- After the stream ends the lender claims the rest: the debt is
+    // repaid in full, the worker gets what is over, and the lien clears.
+    const end = start + 120_000;
+    await poll(() => adelanto.now(), (now) => now >= end, 180);
+    const workerBeforeFinal = await balance(worker.address, unit);
+    const lenderBeforeFinal = await balance(lender.address, unit);
+    const final = await adelanto.claim(lender.wallet, opened.params, params, "lender");
+    expect(final.plan.repay).toBe(debt - routed.plan.repay);
+    expect(final.plan.ownerShare).toBeGreaterThan(0n);
+    expect(final.plan.next.lien).toBeNull();
+    await send(final.built, lender.address);
+
+    expect(await balance(lender.address, unit)).toBe(lenderBeforeFinal + final.plan.repay);
+    expect(await balance(worker.address, unit)).toBe(workerBeforeFinal + final.plan.ownerShare);
+    expect((await adelanto.fetchState(opened.params)).state.lien).toBeNull();
+    expect(await adelanto.fetchStreams(account.hash)).toHaveLength(0);
+    // The lender got back the principal plus the fee, and the stream paid
+    // out exactly what the employer locked.
+    expect(lenderBeforeFinal + final.plan.repay - (lenderAfterAdvance + principal)).toBe(debt - principal);
+    expect(
+      claim.plan.claimed + routed.plan.claimed + final.plan.claimed,
+    ).toBe(1_000n);
+  }, 900_000);
 });
