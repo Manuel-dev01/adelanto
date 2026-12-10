@@ -1,0 +1,35 @@
+# Frontend component (Next.js): the Adelanto web app. Employer, worker and
+# lender views over the adelanto-off-chain package, with CIP-30 wallets.
+# Part of adelanto
+#
+# Reads only the off-chain package's public exports (file:../off-chain), never
+# on-chain source. The chain provider key stays on the server: the browser
+# talks to Koios or Blockfrost through /api/provider. Configuration is in
+# .env.local (copied from .env.example on the first `dev`).
+
+# Install dependencies only when needed: node_modules is missing, or
+# package.json changed since the last install. Deletes nothing.
+_install:
+    @if [ ! -d node_modules ] || [ package.json -nt node_modules ]; then echo "Installing frontend dependencies (first run only; this can take a few minutes) ..."; npm install --no-fund --no-audit --loglevel=error; fi
+
+# Build the off-chain package when its dist/ is missing or older than its
+# sources or the blueprint it bundles.
+_off-chain:
+    @if [ ! -f ../off-chain/dist/index.js ] || [ -n "$(find ../off-chain/src ../off-chain/package.json ../blueprint -newer ../off-chain/dist/index.js -type f 2>/dev/null | grep -v '\.generated\.ts$' | head -1)" ]; then echo "Building the off-chain package first ..."; just -f ../off-chain/Justfile build; fi
+
+# Production build into .next/.
+build: _install _off-chain
+    @npm run --silent build
+
+# Type-check, then the offline unit and smoke-render tests (no network, no wallet).
+test: _install _off-chain
+    @npm run --silent typecheck
+    @npm run --silent test
+
+# Development server on http://localhost:3000 (PORT=... to change it).
+dev: _install _off-chain
+    @if [ ! -f .env.local ]; then cp .env.example .env.local; echo "Created .env.local from .env.example (preprod, Koios)."; fi
+    npm run dev
+
+clean:
+    @rm -rf node_modules .next next-env.d.ts tsconfig.tsbuildinfo
