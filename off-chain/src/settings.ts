@@ -1,5 +1,6 @@
 import {
   type IFetcher,
+  KoiosProvider,
   type ISubmitter,
   resolveScriptHash,
   type UTxO,
@@ -60,6 +61,10 @@ export const PROPOSE_TTL_MS = 180_000;
  * local clock can while the next block is pending.
  */
 export async function chainTime(fetcher: IFetcher): Promise<number> {
+  if (fetcher instanceof KoiosProvider) {
+    const [tip] = await fetcher.get("tip");
+    return Number(tip.block_time) * 1000;
+  }
   const block = await fetcher.get("blocks/latest");
   return Number(block.time) * 1000;
 }

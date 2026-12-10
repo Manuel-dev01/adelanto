@@ -4,6 +4,7 @@ import { config as loadDotenv } from "dotenv";
 import {
   BlockfrostProvider,
   customNetwork,
+  KoiosProvider,
   MeshWallet,
   type NetworkInput,
   YaciProvider,
@@ -24,12 +25,14 @@ export type Network = keyof typeof NETWORK_IDS;
 //
 //   • INDEXER_URL set → a local devnet is up (e.g. Yaci DevKit). Use its
 //     Blockfrost-compatible API; its faucet (YACI_ADMIN_URL) funds wallets.
-//   • INDEXER_URL absent → Blockfrost, which needs BLOCKFROST_PROJECT_ID.
-export type Provider = BlockfrostProvider | YaciProvider;
+//   • INDEXER_URL absent → Blockfrost when BLOCKFROST_PROJECT_ID is set, else
+//     Koios, which works without a key (KOIOS_TOKEN raises its rate limits).
+export type Provider = BlockfrostProvider | KoiosProvider | YaciProvider;
 
 export type ProviderConfig =
   | { kind: "yaci"; url: string; adminUrl?: string }
-  | { kind: "blockfrost"; projectId: string };
+  | { kind: "blockfrost"; projectId: string }
+  | { kind: "koios"; network: Network; token?: string };
 
 /** The roles of the protocol, each signing with its own wallet. */
 export type Role = "admin" | "employer" | "worker" | "lender";
@@ -73,9 +76,11 @@ export function loadEnv(envFiles = ["../.env", ".env.local", ".env"]): EnvResult
     const adminUrl = (process.env.YACI_ADMIN_URL ?? "").trim();
     provider = { kind: "yaci", url: indexerUrl, adminUrl: adminUrl || undefined };
   } else {
-    const projectId = process.env.BLOCKFROST_PROJECT_ID ?? "";
-    if (!projectId) missing.push("BLOCKFROST_PROJECT_ID (or start a local devnet: INDEXER_URL)");
-    provider = { kind: "blockfrost", projectId };
+    const projectId = (process.env.BLOCKFROST_PROJECT_ID ?? "").trim();
+    const token = (process.env.KOIOS_TOKEN ?? "").trim();
+    provider = projectId
+      ? { kind: "blockfrost", projectId }
+      : { kind: "koios", network, token: token || undefined };
   }
   if (missing.length > 0) return { ok: false, missing };
   return { ok: true, env: { network, networkId: NETWORK_IDS[network], provider } };
@@ -98,6 +103,11 @@ export function createProvider(config: ProviderConfig): Provider {
     return config.adminUrl
       ? new YaciProvider(config.url, config.adminUrl)
       : new YaciProvider(config.url);
+  }
+  if (config.kind === "koios") {
+    // Koios names mainnet "api"; with no token it serves the public tier.
+    const host = config.network === "mainnet" ? "api" : config.network;
+    return config.token ? new KoiosProvider(host, config.token) : new KoiosProvider(host);
   }
   return new BlockfrostProvider(config.projectId);
 }

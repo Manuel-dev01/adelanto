@@ -11,7 +11,7 @@
 # before bumping either package.
 #
 # Commands submit to the local devnet when one is running (INDEXER_URL in
-# ../.env), else to Blockfrost (BLOCKFROST_PROJECT_ID). Wallets come from
+# ../.env), else to Koios (no key needed) or Blockfrost (BLOCKFROST_PROJECT_ID). Wallets come from
 # .env.local: MNEMONIC (admin), EMPLOYER_MNEMONIC, WORKER_MNEMONIC,
 # LENDER_MNEMONIC. See .env.example.
 

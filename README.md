@@ -28,7 +28,7 @@ just clean    # Remove build artifacts
 
 `build`, `test`, and `clean` run from the top level. Some components also expose a long-running `dev` — a watch mode, a local devnet, or a REPL. Not every component has one (it's optional), so check with `just -f <dir>/Justfile --list` and run it directly, e.g. `just -f <dir>/Justfile dev`.
 
-When a component provisions a local devnet, its `dev` writes the connection details into `.env` and the off-chain component connects to it automatically; with no local devnet it falls back to a public provider (Blockfrost). You never wire this by hand — it follows the presence of `INDEXER_URL` in `.env`.
+When a component provisions a local devnet, its `dev` writes the connection details into `.env` and the off-chain component connects to it automatically; with no local devnet it falls back to a public provider (Koios, keyless; or Blockfrost when `BLOCKFROST_PROJECT_ID` is set). You never wire this by hand — it follows the presence of `INDEXER_URL` in `.env`.
 
 ## On-chain: Aiken
 
@@ -83,4 +83,4 @@ The active network is controlled by a single variable — `CARDANO_NETWORK` in [
 ```bash
 CARDANO_NETWORK=preprod
 ```
-To target a different network, edit that one line to `preview`, `preprod`, or `mainnet` and re-run your component's `just` task. Public networks also require a provider API key (e.g. Blockfrost) — set it alongside `CARDANO_NETWORK` in `.env`.
+To target a different network, edit that one line to `preview`, `preprod`, or `mainnet` and re-run your component's `just` task. On a public network the off-chain component uses Koios, which needs no key (an optional `KOIOS_TOKEN` raises its rate limits), or Blockfrost when `BLOCKFROST_PROJECT_ID` is set; both go in `off-chain/.env.local`.
