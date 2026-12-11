@@ -25,5 +25,36 @@
   "accountIds": {
     "worker": "93812cf7065f417a712ce67c52aa57bbe45012b882b453e125e637ac"
   },
-  "tusdUnit": "60b8a10a4dec1e1ffe43cd3048c23e0d7519c7f38d8e260478cdf05d74555344"
+  "tusdUnit": "60b8a10a4dec1e1ffe43cd3048c23e0d7519c7f38d8e260478cdf05d74555344",
+  "treasury": {
+    "settings": {
+      "seedUtxo": {
+        "txHash": "30a3cf27aa0f7dae4cef40bced5bcc074c6097105c1343fc252871e561797f2a",
+        "outputIndex": 1
+      },
+      "authKeyHash": "da2f4d55403a234d4ac9c1b5aece56fff876de79382fca0e05f16b43",
+      "applyDelay": 0
+    },
+    "seedUtxo": {
+      "txHash": "79face1fa8e57181aed09a7840a91b2d5067c8f2234d3ef717fa2e7866347d8f",
+      "outputIndex": 1
+    },
+    "employerKeyHash": "da2f4d55403a234d4ac9c1b5aece56fff876de79382fca0e05f16b43",
+    "maxFee": 3000000
+  },
+  "treasuryIds": {
+    "walletHash": "6769129876e3e32aa6df93b31214826722b1a59881bbb881940d716f",
+    "address": "addr_test1wpnkjy5cwm37x24xm7fmxys5sfnj9vd9nzqmhwypjsxhzmct2ru0s",
+    "membersSettingsPolicy": "2684b465f2bb6c7af23b01cd1973a7a4507cab47bf32beede31aa4dd",
+    "membersSettingsAddress": "addr_test1wqngfdr972akc7hj8vqu6xtn57j9ql9tg7ln90hduvd2fhgtn7q70",
+    "fullRecipientAllowList": "1dc030fbb212f53589c564d0bae0516a8472297098acbe37e459e8da",
+    "recipientDatumCheck": "2e0ea108ed0c9a6267fe967c7529f62af4bb7106e6185d90ccc7cbce",
+    "feeCap": "2b1bd1c836c015b30603b458e35e2b59acad57c98e512b6d9fa13b21"
+  },
+  "treasuryTxs": {
+    "launchMembers": "79face1fa8e57181aed09a7840a91b2d5067c8f2234d3ef717fa2e7866347d8f",
+    "create": "577dd00a889aa473ff2b8ebcc04dfb012d692097dbcc1e17f629f99d83c9f73c",
+    "deposit": "06a260bbf20f24f162c31bb9619bfa9d8b186eb64ab2de690685733c57506543",
+    "fundStream": "f711b0c14fc720f916846e29897af7d84bbaeadf0ab81fbaa0e8b4ee5cb0a21a"
+  }
 }

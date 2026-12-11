@@ -152,6 +152,23 @@ Settings: advances limited to 50% of unvested pay, a 2% fee, not paused, and a o
 
 The stream paid out exactly 1,000 tUSD (81 + 121 + 798); the lender lent 200 and got back 204.
 
+**The employer treasury** ([`spec/treasury.md`](spec/treasury.md))
+
+| What | Id | Address |
+|---|---|---|
+| Treasury wallet (library `smart_wallet`; NFT policy, token `treasury`) | `6769129876e3e32aa6df93b31214826722b1a59881bbb881940d716f` | [`addr_test1wpnkjy5cwm37x24xm7fmxys5sfnj9vd9nzqmhwypjsxhzmct2ru0s`](https://preprod.cardanoscan.io/address/addr_test1wpnkjy5cwm37x24xm7fmxys5sfnj9vd9nzqmhwypjsxhzmct2ru0s) |
+| Members' Settings (library `settings`, the employer 1-of-1) | `2684b465f2bb6c7af23b01cd1973a7a4507cab47bf32beede31aa4dd` | [`addr_test1wqngfdr972akc7hj8vqu6xtn57j9ql9tg7ln90hduvd2fhgtn7q70`](https://preprod.cardanoscan.io/address/addr_test1wqngfdr972akc7hj8vqu6xtn57j9ql9tg7ln90hduvd2fhgtn7q70) |
+| Spender scripts: `full_recipient_allow_list`, `recipient_datum_check`, `fee_cap` (3 ada) | `1dc030fb…`, `2e0ea108…`, `2b1bd1c8…` (full hashes in the record) | withdraw-0 |
+
+| Step | What happened | Transaction |
+|---|---|---|
+| Set up members | Members' Settings NFT minted: the employer, 1 of 1 | [`79face1f…`](https://preprod.cardanoscan.io/transaction/79face1fa8e57181aed09a7840a91b2d5067c8f2234d3ef717fa2e7866347d8f) |
+| Create the treasury | Wallet NFT minted, with its three spending rules | [`577dd00a…`](https://preprod.cardanoscan.io/transaction/577dd00a889aa473ff2b8ebcc04dfb012d692097dbcc1e17f629f99d83c9f73c) |
+| Deposit | 3,000 tUSD and 30 tADA from the employer | [`06a260bb…`](https://preprod.cardanoscan.io/transaction/06a260bbf20f24f162c31bb9619bfa9d8b186eb64ab2de690685733c57506543) |
+| Fund a stream | 500 tUSD over 60 minutes to the demo worker's Pay Account, in one transaction; the treasury paid the 0.86 tADA fee and the stream's deposit | [`f711b0c1…`](https://preprod.cardanoscan.io/transaction/f711b0c14fc720f916846e29897af7d84bbaeadf0ab81fbaa0e8b4ee5cb0a21a) |
+
+The funded stream sits at the vesting address with the same datum shape as any other, and the worker's account counts it like the first one. The Treasury page lists this treasury (it is in `frontend/.env.example`) once the employer's wallet is connected.
+
 ---
 
 ## Pre-existing and third-party code
@@ -177,7 +194,7 @@ The project was built with Claude Code as a pair programmer, working from the `A
 - **One advance at a time** per account, repaid only through claims.
 - **Test asset.** The demo stream asset is a test token; with ada as the stream asset, a debt's value would move with ada.
 - **Frontend store.** The account registry and the advance hand-off are kept by the app's server without authentication; wallet-signed requests (CIP-8) are next.
-- **Treasury.** The treasury pins where money goes and who can recover it, not which Pay Account or schedule a stream names, and has no tUSD spending limit (the library's limits count ada only); its admin can still close it. On the CLI and the Treasury page; its end-to-end test runs on the devnet. See [`spec/treasury.md`](spec/treasury.md) §7.
+- **Treasury.** The treasury pins where money goes and who can recover it, not which Pay Account or schedule a stream names, and has no tUSD spending limit (the library's limits count ada only); its admin can still close it. On the CLI and the Treasury page, deployed on preprod (above); its end-to-end test, including the refused spends, runs on the devnet. See [`spec/treasury.md`](spec/treasury.md) §7.
 - **Next:** a pooled lender vault, parameters governed by a DAO, an audit, and formal proofs of the spec's invariants.
 
 Friction met while building, with the time each cost: [`FEEDBACK.md`](FEEDBACK.md).
