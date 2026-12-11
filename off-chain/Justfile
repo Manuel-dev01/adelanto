@@ -67,6 +67,13 @@ quote name="worker": _install
 advance amount name="worker": _install
     npx tsx src/cli.ts advance {{amount}} {{name}}
 
+# The lender's keeper: claim as the lender, repaying its advances, before the
+# employer can recover unclaimed pay (each stream's recovery time). Loops every
+# 5 minutes; flags: --once, --interval <s>, --min <tUSD> (default 10),
+# --margin <hours> (default 24), --dry-run, --accounts <names|all>, --app <url>.
+keeper *flags: _install
+    npx tsx src/cli.ts keeper {{flags}}
+
 # Fund an advance requested in the web app, as the lender; the worker then signs in the app.
 offer id app="http://localhost:3000": _install
     npx tsx src/cli.ts offer {{id}} {{app}}

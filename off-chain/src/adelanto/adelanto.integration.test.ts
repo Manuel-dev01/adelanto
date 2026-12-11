@@ -4,6 +4,7 @@ import { config as loadDotenv } from "dotenv";
 import { type BuiltTx, MeshWallet, YaciProvider } from "@meshsdk/core";
 import { describe, expect, it } from "vitest";
 
+import { DEFAULT_KEEPER_OPTIONS, type KeeperOptions, keeperPass } from "../keeper.js";
 import { resolveNetwork, waitForTx } from "../node.js";
 import { Adelanto, walletKeyHash } from "./client.js";
 import type { Params } from "./data.js";
@@ -14,7 +15,8 @@ import { TEST_USD_NAME, testUsdPolicy } from "./test-asset.js";
 
 // End-to-end lifecycle of Adelanto on a local Yaci devnet (spec/adelanto.md
 // §4): Settings, tUSD, open a Pay Account, stream to it, claim through it,
-// take an advance, repay it from routed claims (owner- then lender-triggered).
+// take an advance, repay it from routed claims (owner-triggered, then
+// lender-triggered by the lender's keeper).
 // Runs only when a devnet is up (INDEXER_URL) and the blueprint carries
 // pay_account; the devnet component's `just test` provides both. Under
 // CARDANO_INIT_REQUIRE_DEVNET a skip with a live devnet is a failure.
@@ -205,17 +207,40 @@ async function poll<T>(fn: () => Promise<T>, ok: (v: T) => boolean, tries = 90):
       debt - routed.plan.repay,
     );
 
-    // ---- After the stream ends the lender claims the rest: the debt is
-    // repaid in full, the worker gets what is over, and the lien clears.
+    // ---- After the stream ends the lender's keeper (src/keeper.ts) claims
+    // the rest: the debt is repaid in full, the worker gets what is over, and
+    // the lien clears.
     const end = start + 120_000;
     await poll(() => adelanto.now(), (now) => now >= end, 180);
     const workerBeforeFinal = await balance(worker.address, unit);
     const lenderBeforeFinal = await balance(lender.address, unit);
-    const final = await adelanto.claim(lender.wallet, opened.params, params, "lender");
+    const keep = (wallet: MeshWallet, options: Partial<KeeperOptions>, dryRun = false) =>
+      keeperPass({
+        adelanto,
+        provider,
+        lender: wallet,
+        accounts: [{ name: "worker", params: opened.params }],
+        options: { ...DEFAULT_KEEPER_OPTIONS, ...options },
+        dryRun,
+      });
+    // Read-only passes first: the lien is not the worker's to collect, and a
+    // dry run decides to claim but submits nothing.
+    const [notMine] = await keep(worker.wallet, { min: 1n });
+    expect(notMine?.decision).toMatchObject({ action: "skip", reason: expect.stringMatching(/another lender/) });
+    const [dry] = await keep(lender.wallet, {}, true);
+    expect(dry?.decision).toMatchObject({ action: "claim", repay: debt - routed.plan.repay });
+    expect(dry?.txHash).toBeUndefined();
+    expect((await adelanto.fetchState(opened.params)).state.lien?.debt).toBe(debt - routed.plan.repay);
+    // The stream's recovery time (start + 10 min) is within the default 24 h
+    // margin, so the keeper claims whatever the minimum.
+    const [kept] = await keep(lender.wallet, { min: 1_000_000n });
+    expect(kept?.error).toBeUndefined();
+    expect(kept?.decision).toMatchObject({ action: "claim", reason: expect.stringMatching(/recovery time/) });
+    expect(kept?.txHash).toMatch(/^[0-9a-f]{64}$/);
+    const final = { plan: kept!.plan! };
     expect(final.plan.repay).toBe(debt - routed.plan.repay);
     expect(final.plan.ownerShare).toBeGreaterThan(0n);
     expect(final.plan.next.lien).toBeNull();
-    await send(final.built, lender.address);
 
     expect(await balance(lender.address, unit)).toBe(lenderBeforeFinal + final.plan.repay);
     expect(await balance(worker.address, unit)).toBe(workerBeforeFinal + final.plan.ownerShare);

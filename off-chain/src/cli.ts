@@ -24,6 +24,7 @@ import {
   topupOnDevnet,
   waitForTx,
 } from "./node.js";
+import { keeperCommand, parseKeeperArgs } from "./keeper.js";
 
 // The Adelanto command line (spec/adelanto.md §4). Each command builds,
 // signs with the wallet of the role that acts, submits, and waits. Connection
@@ -43,6 +44,7 @@ import {
 //   npx tsx src/cli.ts treasury-init [maxFeeAda] [applyDelayMs]
 //   npx tsx src/cli.ts treasury-deposit <amount> [ada]
 //   npx tsx src/cli.ts treasury-status
+//   npx tsx src/cli.ts keeper [--once] [--interval <s>] [--min <tUSD>] [--margin <h>] [--dry-run] [--accounts <names|all>] [--app <url>]
 
 type Context = {
   env: ChainEnv;
@@ -452,9 +454,15 @@ async function main(): Promise<void> {
     case "claim":
       await claim(positional[0] ?? "worker", asLender ? "lender" : "owner");
       break;
+    case "keeper": {
+      // The lender's keeper (src/keeper.ts); flags are checked before connecting.
+      const keeperArgs = parseKeeperArgs(rest);
+      await keeperCommand(keeperArgs, await connect(), requireDeployment());
+      break;
+    }
     default:
       throw new Error(
-        `Unknown command "${command}". Use: status | settings-init | mint-tusd | open-account | stream | claim | quote | advance | treasury-init | treasury-deposit | treasury-status`,
+        `Unknown command "${command}". Use: status | settings-init | mint-tusd | open-account | stream | claim | quote | advance | treasury-init | treasury-deposit | treasury-status | keeper`,
       );
   }
 }
