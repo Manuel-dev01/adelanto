@@ -1,4 +1,12 @@
-import type { AccountParamsJson, AccountRecord, AdvanceRecord, OfferTx, PublicConfig } from "./types";
+import type {
+  AccountParamsJson,
+  AccountRecord,
+  AdvanceRecord,
+  OfferTx,
+  PublicConfig,
+  TreasuryDeploymentJson,
+  TreasuryRecord,
+} from "./types";
 
 // Calls to this app's API routes, from the browser.
 
@@ -39,6 +47,19 @@ export async function registerAccount(input: {
   openTxHash?: string;
 }): Promise<AccountRecord> {
   return (await post<{ account: AccountRecord }>("/api/accounts", input)).account;
+}
+
+export async function listTreasuries(employer?: string): Promise<TreasuryRecord[]> {
+  const query = employer ? `?employer=${encodeURIComponent(employer)}` : "";
+  return (await call<{ treasuries: TreasuryRecord[] }>(`/api/treasuries${query}`)).treasuries;
+}
+
+export async function registerTreasury(input: {
+  deployment: TreasuryDeploymentJson;
+  label?: string;
+  createTxHash?: string;
+}): Promise<TreasuryRecord> {
+  return (await post<{ treasury: TreasuryRecord }>("/api/treasuries", input)).treasury;
 }
 
 export async function listAdvances(accountId?: string): Promise<AdvanceRecord[]> {

@@ -1,4 +1,4 @@
-import type { AccountParamsJson, OfferTx } from "./types";
+import type { AccountParamsJson, OfferTx, TreasuryDeploymentJson } from "./types";
 
 // Input checks shared by the API routes (and their tests). Pure.
 
@@ -42,6 +42,50 @@ export function checkAccountParams(value: unknown): Checked<AccountParamsJson> {
     settingsPolicyId,
     settingsTokenName,
     vestingHash,
+  });
+}
+
+function checkOutRef(value: unknown, what: string): Checked<{ txHash: string; outputIndex: number }> {
+  if (!isObject(value)) return fail(`${what} must be an object`);
+  if (!isHex(value.txHash, 32)) return fail(`${what}.txHash must be a 32-byte hash in lower-case hex`);
+  const index = value.outputIndex;
+  if (typeof index !== "number" || !Number.isInteger(index) || index < 0 || index > 65535) {
+    return fail(`${what}.outputIndex must be an integer from 0 to 65535`);
+  }
+  return ok({ txHash: value.txHash, outputIndex: index });
+}
+
+/** Largest fee cap a treasury may be registered with: 10 ada. */
+export const MAX_TREASURY_FEE = 10_000_000;
+
+/** Largest apply delay of the members' Settings: 30 days. */
+const MAX_APPLY_DELAY = 30 * 86_400_000;
+
+export function checkTreasuryDeployment(value: unknown): Checked<TreasuryDeploymentJson> {
+  if (!isObject(value)) return fail("deployment must be an object");
+  const { settings, seedUtxo, employerKeyHash, maxFee } = value;
+  if (!isObject(settings)) return fail("deployment.settings must be an object");
+  const settingsSeed = checkOutRef(settings.seedUtxo, "deployment.settings.seedUtxo");
+  if (!settingsSeed.ok) return fail(settingsSeed.error);
+  if (!isHex(settings.authKeyHash, 28)) return fail("deployment.settings.authKeyHash must be a 28-byte key hash");
+  const delay = settings.applyDelay;
+  if (typeof delay !== "number" || !Number.isInteger(delay) || delay < 0 || delay > MAX_APPLY_DELAY) {
+    return fail("deployment.settings.applyDelay must be milliseconds, at most 30 days");
+  }
+  const seed = checkOutRef(seedUtxo, "deployment.seedUtxo");
+  if (!seed.ok) return fail(seed.error);
+  if (!isHex(employerKeyHash, 28)) return fail("deployment.employerKeyHash must be a 28-byte key hash");
+  if (settings.authKeyHash !== employerKeyHash) {
+    return fail("the members' Settings must be owned by the employer");
+  }
+  if (typeof maxFee !== "number" || !Number.isInteger(maxFee) || maxFee <= 0 || maxFee > MAX_TREASURY_FEE) {
+    return fail("deployment.maxFee must be lovelace, from 1 to 10 ada");
+  }
+  return ok({
+    settings: { seedUtxo: settingsSeed.value, authKeyHash: settings.authKeyHash, applyDelay: delay },
+    seedUtxo: seed.value,
+    employerKeyHash,
+    maxFee,
   });
 }
 

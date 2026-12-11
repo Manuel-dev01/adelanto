@@ -1,7 +1,15 @@
 import { describe, expect, it } from "vitest";
 
 import { formatAda, formatAmount, formatBps, parseAmount, percentOf } from "./format";
-import { checkAccountParams, checkAmount, checkLabel, checkOfferTx, checkProviderPath, isAddress } from "./validate";
+import {
+  checkAccountParams,
+  checkAmount,
+  checkLabel,
+  checkOfferTx,
+  checkProviderPath,
+  checkTreasuryDeployment,
+  isAddress,
+} from "./validate";
 
 const PARAMS = {
   owner: "4c8389419f07e1733dceecd8fc84e95b4bd234227d332b09e6df231e",
@@ -104,5 +112,36 @@ describe("format", () => {
     expect(percentOf(5n, 10n)).toBe(50);
     expect(percentOf(5n, 0n)).toBe(0);
     expect(percentOf(20n, 10n)).toBe(100);
+  });
+});
+
+const EMPLOYER = "da2f4d55403a234d4ac9c1b5aece56fff876de79382fca0e05f16b43";
+const TREASURY = {
+  settings: {
+    seedUtxo: { txHash: "5a4c585b0ab802b2dab1ff1379fa687a84ffb0ca9bdc464f6f6375bd801178a8", outputIndex: 0 },
+    authKeyHash: EMPLOYER,
+    applyDelay: 0,
+  },
+  seedUtxo: { txHash: "6e64e5150000000000000000000000000000000000000000000000000000beef", outputIndex: 1 },
+  employerKeyHash: EMPLOYER,
+  maxFee: 3_000_000,
+};
+
+describe("checkTreasuryDeployment", () => {
+  it("accepts a well-formed deployment and drops extra fields", () => {
+    expect(checkTreasuryDeployment({ ...TREASURY, extra: 1 })).toEqual({ ok: true, value: TREASURY });
+  });
+
+  it.each([
+    ["a short employer key", { ...TREASURY, employerKeyHash: "abcd" }],
+    ["members owned by someone else", { ...TREASURY, settings: { ...TREASURY.settings, authKeyHash: "00".repeat(28) } }],
+    ["a fee cap above 10 ada", { ...TREASURY, maxFee: 10_000_001 }],
+    ["a zero fee cap", { ...TREASURY, maxFee: 0 }],
+    ["a fractional fee cap", { ...TREASURY, maxFee: 1.5 }],
+    ["a negative apply delay", { ...TREASURY, settings: { ...TREASURY.settings, applyDelay: -1 } }],
+    ["a bad seed hash", { ...TREASURY, seedUtxo: { txHash: "zz", outputIndex: 0 } }],
+    ["no members' Settings", { ...TREASURY, settings: undefined }],
+  ])("refuses %s", (_name, value) => {
+    expect(checkTreasuryDeployment(value).ok).toBe(false);
   });
 });

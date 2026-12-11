@@ -40,6 +40,34 @@ export type AccountRecord = {
   openTxHash?: string;
 };
 
+/** Everything that determines one employer treasury (off-chain `TreasuryDeployment`). */
+export type TreasuryDeploymentJson = {
+  /** The Settings instance holding the treasury's members. */
+  settings: {
+    seedUtxo: { txHash: string; outputIndex: number };
+    authKeyHash: string;
+    applyDelay: number;
+  };
+  seedUtxo: { txHash: string; outputIndex: number };
+  /** The employer's key: the wallet's admin and every funded stream's locker. */
+  employerKeyHash: string;
+  /** Largest fee a treasury spend may pay, in lovelace. */
+  maxFee: number;
+};
+
+/** A registered treasury. `id` is the wallet script hash. */
+export type TreasuryRecord = {
+  id: string;
+  label: string;
+  address: string;
+  deployment: TreasuryDeploymentJson;
+  /** Created in this app, or listed from the ADELANTO_TREASURIES env. */
+  source: "store" | "env";
+  createdAt: number;
+  /** The transaction that created the wallet, when created in this app. */
+  createTxHash?: string;
+};
+
 export type AdvanceStatus = "requested" | "offered" | "completed" | "cancelled";
 
 /** An advance request and its hand-off between lender and worker. */

@@ -2,10 +2,10 @@ import { randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
 
-import type { AccountRecord, AdvanceRecord, OfferTx } from "../types";
+import type { AccountRecord, AdvanceRecord, OfferTx, TreasuryRecord } from "../types";
 
 // A small JSON store for what the chain does not index: the parameters of
-// registered Pay Accounts, and advance requests with the lender's partially
+// registered Pay Accounts and treasuries, and advance requests with the lender's partially
 // signed transaction. One file, written whole and atomically (temp file, then
 // rename), with writes queued in this process. The location comes from the
 // environment only, never from a request.
@@ -16,10 +16,12 @@ type StoreData = {
   version: 1;
   accounts: Omit<AccountRecord, "source">[];
   advances: Advance[];
+  /** Treasuries created in this app; absent in files written before them. */
+  treasuries?: Omit<TreasuryRecord, "source">[];
 };
 
 /** Caps that keep a public test store small. */
-export const LIMITS = { accounts: 500, advances: 2000 };
+export const LIMITS = { accounts: 500, advances: 2000, treasuries: 200 };
 
 function dataDir(): string {
   const configured = (process.env.ADELANTO_DATA_DIR ?? "").trim();
