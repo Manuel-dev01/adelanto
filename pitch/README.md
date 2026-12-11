@@ -1,0 +1,1 @@
+Rebuild the PDF from `adelanto-pitch.html` with headless Chrome (fonts load from Google Fonts): `chrome --headless --no-pdf-header-footer --virtual-time-budget=10000 --print-to-pdf=adelanto-pitch.pdf adelanto-pitch.html`

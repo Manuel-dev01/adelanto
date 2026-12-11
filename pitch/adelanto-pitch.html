@@ -1,0 +1,563 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Adelanto pitch</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Familjen+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=block" rel="stylesheet">
+<style>
+  :root {
+    --night: #081024;
+    --surface: #0f1d3a;
+    --surface-2: #172747;
+    --line: #1f3056;
+    --ink: #eef4ff;
+    --soft: #c4d2ee;
+    --muted: #9fb3d6;
+    --sky: #5cb8ff;
+    --mint: #3ccf91;
+    --amber: #f0b74a;
+    --coral: #ff9a7a;
+    --sans: "Familjen Grotesk", "Segoe UI", system-ui, sans-serif;
+    --mono: "JetBrains Mono", Consolas, ui-monospace, monospace;
+  }
+  @page { size: 1280px 720px; margin: 0; }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0;
+    background: var(--night);
+    color: var(--ink);
+    font-family: var(--sans);
+    -webkit-print-color-adjust: exact; print-color-adjust: exact;
+  }
+  a { color: var(--sky); text-decoration: none; }
+  .slide {
+    width: 1280px; height: 720px;
+    position: relative; overflow: hidden;
+    padding: 64px 84px 72px;
+    background: var(--night);
+    page-break-after: always; break-after: page;
+    display: flex; flex-direction: column;
+  }
+  .slide:last-child { page-break-after: auto; break-after: auto; }
+  .foot {
+    position: absolute; left: 84px; right: 84px; bottom: 28px;
+    display: flex; justify-content: space-between;
+    font-size: 15px; color: var(--muted); letter-spacing: 0.02em;
+  }
+  .kicker {
+    font-size: 17px; font-weight: 600; letter-spacing: 0.14em; text-transform: uppercase;
+    color: var(--sky); margin: 0 0 14px;
+  }
+  h1 { font-size: 50px; line-height: 1.08; font-weight: 700; margin: 0 0 30px; letter-spacing: -0.01em; }
+  h1 .dim { color: var(--soft); font-weight: 500; }
+  p { margin: 0; }
+  .lead { font-size: 30px; line-height: 1.35; color: var(--soft); }
+  .lead strong { color: var(--ink); font-weight: 600; }
+  .mono { font-family: var(--mono); }
+
+  /* Title */
+  .title-slide { justify-content: center; }
+  .title-slide .word { font-size: 120px; font-weight: 700; letter-spacing: -0.02em; line-height: 1; margin: 0 0 28px; }
+  .title-slide .word span { color: var(--sky); }
+  .title-slide .tag { font-size: 38px; line-height: 1.3; max-width: 980px; color: var(--ink); font-weight: 500; }
+  .title-slide .sub { font-size: 24px; color: var(--soft); margin-top: 26px; }
+  .rule { width: 88px; height: 6px; border-radius: 3px; background: var(--sky); margin: 0 0 36px; }
+  .team { margin-top: 56px; font-size: 21px; color: var(--soft); line-height: 1.6; }
+  .team b { color: var(--ink); font-weight: 600; }
+
+  /* Problem */
+  .big-stat { display: grid; grid-template-columns: 1fr 1fr; gap: 36px; margin-top: 10px; }
+  .panel {
+    background: var(--surface); border: 1px solid var(--line); border-radius: 20px;
+    padding: 32px 34px;
+  }
+  .panel h3 { margin: 0 0 14px; font-size: 30px; font-weight: 600; line-height: 1.2; }
+  .panel p { font-size: 23px; line-height: 1.45; color: var(--soft); }
+  .panel .num { font-size: 18px; font-weight: 600; letter-spacing: 0.12em; text-transform: uppercase; color: var(--coral); margin-bottom: 14px; }
+
+  /* Solution */
+  .three { display: grid; grid-template-columns: repeat(3, 1fr); gap: 26px; }
+  .three .panel { padding: 30px 28px; }
+  .three .panel h3 { font-size: 27px; }
+  .three .panel p { font-size: 21px; }
+  .step { font-family: var(--mono); font-size: 18px; color: var(--sky); margin-bottom: 16px; }
+  .note { font-size: 21px; color: var(--soft); line-height: 1.45; margin-top: 28px; }
+  .note strong { color: var(--ink); font-weight: 600; }
+
+  /* Diagram */
+  svg text { font-family: var(--sans); }
+
+  /* Safety */
+  .safety { display: grid; grid-template-columns: 1.45fr 1fr; gap: 34px; }
+  ul.checks { list-style: none; margin: 0; padding: 0; }
+  ul.checks li {
+    position: relative; padding-left: 40px; margin-bottom: 17px;
+    font-size: 21px; line-height: 1.38; color: var(--soft);
+  }
+  ul.checks li strong { color: var(--ink); font-weight: 600; }
+  ul.checks li::before {
+    content: ""; position: absolute; left: 0; top: 6px; width: 20px; height: 20px; border-radius: 50%;
+    border: 3px solid var(--mint);
+  }
+  ul.checks li::after {
+    content: ""; position: absolute; left: 7px; top: 11px; width: 6px; height: 10px;
+    border: solid var(--mint); border-width: 0 3px 3px 0; transform: rotate(45deg);
+  }
+  .risk { border-color: #5a3a2c; background: #1a1a2a; }
+  .risk .num { color: var(--coral); }
+  .risk p { font-size: 21px; }
+  .risk p + p { margin-top: 16px; }
+
+  /* Table */
+  table.rev { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 19px; line-height: 1.35; }
+  table.rev th {
+    text-align: left; font-size: 15px; font-weight: 600; letter-spacing: 0.12em; text-transform: uppercase;
+    color: var(--muted); padding: 0 16px 12px; border-bottom: 1px solid var(--line);
+  }
+  table.rev td { padding: 12px 16px; border-bottom: 1px solid var(--line); vertical-align: top; color: var(--soft); }
+  table.rev td:first-child { color: var(--ink); font-weight: 600; font-size: 21px; white-space: nowrap; }
+  div.st { display: flex; flex-direction: column; align-items: flex-start; }
+  .chip {
+    display: inline-block; font-size: 14px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase;
+    padding: 4px 10px; border-radius: 999px; margin-bottom: 6px; white-space: nowrap;
+    width: fit-content;
+  }
+  .chip.live { background: #123a2c; color: var(--mint); }
+  .chip.ops { background: #12305a; color: #cfe6ff; }
+  .chip.plan { background: #3a2e14; color: var(--amber); }
+  .chip.rmap { background: #22365e; color: var(--ink); }
+  .status-note { display: block; font-size: 16px; color: var(--muted); }
+
+  /* Unit economics */
+  .badge {
+    display: inline-block; font-size: 16px; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase;
+    color: var(--amber); border: 2px solid var(--amber); border-radius: 8px; padding: 5px 12px; margin-left: 18px;
+    vertical-align: middle; position: relative; top: -6px;
+  }
+  .flow { display: grid; grid-template-columns: 1fr 34px 1fr 34px 1fr 34px 1fr; align-items: stretch; margin-top: 6px; }
+  .tile { background: var(--surface); border: 1px solid var(--line); border-radius: 18px; padding: 26px 22px; }
+  .tile .v { font-size: 46px; font-weight: 700; letter-spacing: -0.01em; color: var(--ink); line-height: 1.05; }
+  .tile .k { font-size: 19px; color: var(--soft); margin-top: 12px; line-height: 1.35; }
+  .tile.hl { border-color: var(--sky); }
+  .tile.hl .v { color: var(--sky); }
+  .arrow { display: flex; align-items: center; justify-content: center; color: var(--muted); font-size: 26px; }
+
+  .bar-wrap { margin-top: 30px; }
+  .bar-cap { font-size: 17px; color: var(--muted); margin-bottom: 10px; letter-spacing: 0.02em; }
+  .bar { display: flex; height: 54px; border-radius: 12px; overflow: hidden; border: 1px solid var(--line); }
+  .seg { display: flex; align-items: center; padding: 0 18px; font-size: 19px; font-weight: 600; white-space: nowrap; }
+  .seg.lend { background: #123a2c; color: var(--mint); border-right: 2px solid var(--mint); }
+  .seg.work { flex: 1; background: var(--surface); color: var(--soft); }
+  .bar-axis { position: relative; height: 26px; margin-top: 8px; font-size: 16px; color: var(--muted); }
+  .bar-axis span { position: absolute; top: 0; }
+  .bar-axis span:nth-child(2) { transform: translateX(-50%); }
+  /* Who */
+  .who { display: grid; grid-template-columns: 1fr 1fr; gap: 34px; }
+  .who .panel { padding: 38px 40px; }
+  .who .panel h3 { font-size: 32px; margin-bottom: 18px; }
+  .who .panel p { font-size: 25px; line-height: 1.5; }
+
+  /* Proof */
+  .proof { display: grid; grid-template-columns: 1.55fr 1fr; gap: 40px; }
+  ol.tl { list-style: none; margin: 0; padding: 0; counter-reset: s; }
+  ol.tl li {
+    counter-increment: s; position: relative; padding: 0 0 18px 54px; font-size: 21px; line-height: 1.35; color: var(--soft);
+  }
+  ol.tl li::before {
+    content: counter(s); position: absolute; left: 0; top: -2px; width: 34px; height: 34px; border-radius: 50%;
+    background: var(--surface-2); border: 1px solid #2c4170; color: var(--ink);
+    font-size: 17px; font-weight: 600; display: flex; align-items: center; justify-content: center;
+  }
+  ol.tl li strong { color: var(--ink); font-weight: 600; }
+  .tx { display: inline-block; font-family: var(--mono); font-size: 16px; color: var(--sky); margin-top: 4px;
+        border-bottom: 1px solid #2c5f94; }
+  .sum { text-align: left; }
+  .sum .eq { font-size: 58px; font-weight: 700; line-height: 1.05; color: var(--ink); }
+  .sum .eq span { color: var(--mint); }
+  .sum p { font-size: 20px; color: var(--soft); line-height: 1.45; margin-top: 12px; }
+  .sum .small { font-size: 17px; color: var(--muted); margin-top: 22px; line-height: 1.45; }
+
+  /* Tests */
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; }
+  .grid2 .panel { padding: 26px 30px; }
+  .grid2 .panel .v { font-size: 40px; font-weight: 700; color: var(--sky); line-height: 1.1; margin-bottom: 8px; }
+  .grid2 .panel h3 { font-size: 24px; margin-bottom: 8px; }
+  .grid2 .panel p { font-size: 19px; line-height: 1.4; }
+
+  /* Built with */
+  .stack { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 20px; }
+  .stack .panel { padding: 24px 26px; }
+  .stack .panel h3 { font-size: 25px; margin-bottom: 8px; }
+  .stack .panel p { font-size: 18px; line-height: 1.42; }
+
+  /* Roadmap */
+  .road { display: grid; grid-template-columns: 1fr 1.25fr; gap: 34px; }
+  .road h3 { font-size: 18px; font-weight: 600; letter-spacing: 0.12em; text-transform: uppercase; margin: 0 0 18px; }
+  .road .now h3 { color: var(--amber); }
+  .road .next h3 { color: var(--sky); }
+  .road ul { margin: 0; padding: 0; list-style: none; }
+  .road li { font-size: 21px; line-height: 1.38; color: var(--soft); padding: 12px 0; border-top: 1px solid var(--line); }
+  .road li strong { color: var(--ink); font-weight: 600; }
+
+  /* Closing */
+  .close { justify-content: center; }
+  .close .word { font-size: 96px; font-weight: 700; letter-spacing: -0.02em; line-height: 1; margin-bottom: 24px; }
+  .close .tag { font-size: 32px; color: var(--soft); max-width: 1112px; line-height: 1.3; }
+  .close .repo { margin-top: 48px; font-family: var(--mono); font-size: 30px; }
+  .close .run { margin-top: 26px; font-size: 21px; color: var(--soft); }
+  .close .run code { font-family: var(--mono); color: var(--ink); background: var(--surface); border: 1px solid var(--line); padding: 3px 10px; border-radius: 6px; font-size: 19px; }
+</style>
+</head>
+<body>
+
+<!-- 1. Title -->
+<section class="slide title-slide">
+  <div class="rule"></div>
+  <div class="word">Adelanto</div>
+  <p class="tag">Your pay, the moment you earn it, and an advance when you need it sooner.</p>
+  <p class="sub">Earned-wage access on Cardano</p>
+  <p class="team"><b>Olamiye Emmanuel</b> (solo) &middot; GitHub <a href="https://github.com/Manuel-dev01">Manuel-dev01</a><br>Cardano DevX Hackathon &middot; December 2026</p>
+</section>
+
+<!-- 2. Problem -->
+<section class="slide">
+  <p class="kicker">The problem</p>
+  <h1>Pay that is already earned<br><span class="dim">arrives weeks later.</span></h1>
+  <div class="big-stat">
+    <div class="panel">
+      <div class="num">Waiting</div>
+      <h3>People wait weeks for pay they have already earned.</h3>
+      <p>Remote workers and contractors are often paid by monthly invoice, and often across borders.</p>
+    </div>
+    <div class="panel">
+      <div class="num">Expensive</div>
+      <h3>Getting it sooner means a payday-style advance.</h3>
+      <p>Those are expensive because the lender has to chase repayment.</p>
+    </div>
+  </div>
+  <div class="foot"><span>Adelanto</span><span>2</span></div>
+</section>
+
+<!-- 3. Solution -->
+<section class="slide">
+  <p class="kicker">The solution</p>
+  <h1>Stream the pay. Advance against it.<br><span class="dim">Repay first, by rule.</span></h1>
+  <div class="three">
+    <div class="panel">
+      <div class="step">01</div>
+      <h3>Pay streams second by second</h3>
+      <p>The employer streams pay in a stablecoin. The worker withdraws what they have earned at any time, paying only the network fee.</p>
+    </div>
+    <div class="panel">
+      <div class="step">02</div>
+      <h3>An advance on pay still to come</h3>
+      <p>When they need money before payday, a lender advances part of the pay that has not been earned yet.</p>
+    </div>
+    <div class="panel">
+      <div class="step">03</div>
+      <h3>Repayment comes first, on-chain</h3>
+      <p>Every withdrawal repays the lender first until the advance is cleared. The chain enforces that order.</p>
+    </div>
+  </div>
+  <p class="note"><strong>The worker cannot route pay around the lender, and the lender can never take more than it is owed.</strong></p>
+  <div class="foot"><span>Adelanto</span><span>3</span></div>
+</section>
+
+<!-- 4. How it works -->
+<section class="slide">
+  <p class="kicker">How it works</p>
+  <h1 style="margin-bottom:22px">One new validator on top of the ContractsLibrary</h1>
+  <svg viewBox="0 0 1160 400" width="1112" height="384" role="img" aria-label="Diagram: employer locks a pay stream (library linear vesting) whose beneficiary is the worker's Pay Account; claims release earned pay to the worker; a lender advances principal to the worker and is repaid first from claims while a lien is open; Settings supply max advance, fee and pause; an optional employer treasury funds streams.">
+    <defs>
+      <marker id="a-sky" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#5cb8ff"/></marker>
+      <marker id="a-mint" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#3ccf91"/></marker>
+      <marker id="a-mut" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#9fb3d6"/></marker>
+    </defs>
+
+    <!-- boxes -->
+    <rect x="1" y="35" width="190" height="90" rx="14" fill="#0f1d3a" stroke="#2c4170" stroke-width="2"/>
+    <text x="96" y="78" text-anchor="middle" font-size="24" font-weight="600" fill="#eef4ff">Employer</text>
+    <text x="96" y="104" text-anchor="middle" font-size="16" fill="#c4d2ee">pays in tUSD</text>
+
+    <rect x="290" y="25" width="240" height="110" rx="14" fill="#0f1d3a" stroke="#2c4170" stroke-width="2"/>
+    <text x="410" y="66" text-anchor="middle" font-size="24" font-weight="600" fill="#eef4ff">Pay stream</text>
+    <text x="410" y="92" text-anchor="middle" font-size="16" fill="#c4d2ee">library linear vesting</text>
+    <text x="410" y="114" text-anchor="middle" font-size="16" fill="#c4d2ee">unmodified</text>
+
+    <rect x="630" y="25" width="216" height="110" rx="14" fill="#12305a" stroke="#5cb8ff" stroke-width="2.5"/>
+    <text x="738" y="66" text-anchor="middle" font-size="24" font-weight="700" fill="#eef4ff">Pay Account</text>
+    <text x="738" y="92" text-anchor="middle" font-size="16" fill="#cfe6ff">Adelanto validator</text>
+    <text x="738" y="114" text-anchor="middle" font-size="16" fill="#cfe6ff">holds the lien</text>
+
+    <rect x="969" y="35" width="190" height="90" rx="14" fill="#0f1d3a" stroke="#2c4170" stroke-width="2"/>
+    <text x="1064" y="78" text-anchor="middle" font-size="24" font-weight="600" fill="#eef4ff">Worker</text>
+    <text x="1064" y="104" text-anchor="middle" font-size="16" fill="#c4d2ee">Lace, Eternl, &#8230;</text>
+
+    <rect x="1" y="285" width="190" height="100" rx="14" fill="none" stroke="#2c4170" stroke-width="2" stroke-dasharray="7 6"/>
+    <text x="96" y="322" text-anchor="middle" font-size="20" font-weight="600" fill="#eef4ff">Employer treasury</text>
+    <text x="96" y="347" text-anchor="middle" font-size="15" fill="#c4d2ee">optional &#183; library</text>
+    <text x="96" y="368" text-anchor="middle" font-size="15" fill="#c4d2ee">smart wallet</text>
+
+    <rect x="630" y="295" width="216" height="90" rx="14" fill="none" stroke="#2c4170" stroke-width="2" stroke-dasharray="7 6"/>
+    <text x="738" y="333" text-anchor="middle" font-size="20" font-weight="600" fill="#eef4ff">Settings</text>
+    <text x="738" y="359" text-anchor="middle" font-size="15" fill="#c4d2ee">max advance &#183; fee &#183; paused</text>
+
+    <rect x="969" y="295" width="190" height="90" rx="14" fill="#0f1d3a" stroke="#2c4170" stroke-width="2"/>
+    <text x="1064" y="347" text-anchor="middle" font-size="24" font-weight="600" fill="#eef4ff">Lender</text>
+
+    <!-- arrows -->
+    <line x1="193" y1="80" x2="286" y2="80" stroke="#5cb8ff" stroke-width="2.5" marker-end="url(#a-sky)"/>
+    <text x="240" y="68" text-anchor="middle" font-size="16" fill="#c4d2ee">lock</text>
+
+    <path d="M193 335 H410 V139" fill="none" stroke="#5cb8ff" stroke-width="2.5" marker-end="url(#a-sky)"/>
+    <text x="300" y="323" text-anchor="middle" font-size="16" fill="#c4d2ee">funds streams</text>
+
+    <line x1="532" y1="80" x2="626" y2="80" stroke="#5cb8ff" stroke-width="2.5" marker-end="url(#a-sky)"/>
+    <text x="580" y="68" text-anchor="middle" font-size="16" fill="#c4d2ee">claim</text>
+
+    <line x1="848" y1="80" x2="965" y2="80" stroke="#5cb8ff" stroke-width="2.5" marker-end="url(#a-sky)"/>
+    <text x="900" y="68" text-anchor="middle" font-size="16" fill="#c4d2ee">earned pay</text>
+
+    <line x1="738" y1="293" x2="738" y2="139" stroke="#9fb3d6" stroke-width="2" stroke-dasharray="6 6" marker-end="url(#a-mut)"/>
+    <text x="726" y="222" text-anchor="end" font-size="16" fill="#c4d2ee">read at each advance</text>
+
+    <path d="M848 118 H935 V350 H965" fill="none" stroke="#3ccf91" stroke-width="2.5" marker-end="url(#a-mint)"/>
+    <text x="925" y="212" text-anchor="end" font-size="16" fill="#3ccf91">repaid first,</text>
+    <text x="925" y="233" text-anchor="end" font-size="16" fill="#3ccf91">while a lien is open</text>
+
+    <line x1="1100" y1="293" x2="1100" y2="129" stroke="#5cb8ff" stroke-width="2.5" marker-end="url(#a-sky)"/>
+    <text x="1090" y="212" text-anchor="end" font-size="16" fill="#c4d2ee">advance</text>
+    <text x="1090" y="233" text-anchor="end" font-size="16" fill="#c4d2ee">principal</text>
+  </svg>
+  <div class="foot"><span>Adelanto</span><span>4</span></div>
+</section>
+
+<!-- 5. Safety -->
+<section class="slide">
+  <p class="kicker">Why the lender is safe</p>
+  <h1>A lender that does not have to collect</h1>
+  <div class="safety">
+    <ul class="checks">
+      <li><strong>Capped.</strong> An advance is at most a share of pay already locked and still to vest (50% on preprod), valued with the library's own vesting math.</li>
+      <li><strong>Real collateral only.</strong> Each stream counts for no more than it actually holds; streams the worker funds themselves count for nothing.</li>
+      <li><strong>Repayment order is enforced.</strong> While a lien is open, every withdrawal pays the lender first, and never more than the debt.</li>
+      <li><strong>The lender can trigger a withdrawal</strong> itself; the worker's share still goes to the worker in the same transaction.</li>
+      <li><strong>Attacked before deployment.</strong> A separate adversarial review found three ways around the lien; each was proved with a failing test and fixed.</li>
+    </ul>
+    <div class="panel risk">
+      <div class="num">Remaining risk</div>
+      <p>After a stream's recovery time, the employer can take back pay nobody has withdrawn.</p>
+      <p>Lenders price this by vetting the employers behind the streams they lend against, and can trigger a claim before then.</p>
+      <p>Neither Adelanto nor the pre-release ContractsLibrary is audited yet.</p>
+    </div>
+  </div>
+  <div class="foot"><span>Adelanto</span><span>5</span></div>
+</section>
+
+<!-- 6. Business model -->
+<section class="slide">
+  <p class="kicker">Business model</p>
+  <h1 style="font-size:40px; margin-bottom:22px">Earned pay is free to withdraw.<br><span class="dim">Money is made on early pay and on payroll.</span></h1>
+  <table class="rev">
+    <thead><tr><th style="width:17%">Revenue line</th><th style="width:20%">Who pays</th><th>How it works</th><th style="width:24%">Status</th></tr></thead>
+    <tbody>
+      <tr>
+        <td>Advance fee</td>
+        <td>The worker, only when they take an advance</td>
+        <td>A flat fee per advance, set in Settings (2% on preprod), added to the lien and repaid from the next withdrawals.</td>
+        <td><div class="st"><span class="chip live">Live</span><span class="status-note">In the contracts. Today the whole fee goes to the lender.</span></div></td>
+      </tr>
+      <tr>
+        <td>Lending book</td>
+        <td>Adelanto as the first lender</td>
+        <td>Funds advances from its own capital and earns the fee. Repaid from pay already streaming, so capital is lent many times a year.</td>
+        <td><div class="st"><span class="chip ops">Operational</span><span class="status-note">The lender flow runs on preprod.</span></div></td>
+      </tr>
+      <tr>
+        <td>Employer plan</td>
+        <td>The employer</td>
+        <td>Payroll streaming, treasury and dashboard, priced per active worker per month. Workers get earned-wage access as a benefit.</td>
+        <td><div class="st"><span class="chip plan">Plan</span><span class="status-note">The treasury and the streams it funds are live on preprod.</span></div></td>
+      </tr>
+      <tr>
+        <td>Protocol share</td>
+        <td>Lenders</td>
+        <td>Once outside lenders join, a share of each advance fee goes to the protocol.</td>
+        <td><div class="st"><span class="chip rmap">Roadmap</span><span class="status-note">One Settings parameter and one output check.</span></div></td>
+      </tr>
+    </tbody>
+  </table>
+  <div class="foot"><span>Adelanto</span><span>6</span></div>
+</section>
+
+<!-- 7. Unit economics -->
+<section class="slide">
+  <p class="kicker">Unit economics</p>
+  <h1>One advance, end to end <span class="badge">Illustrative</span></h1>
+  <div class="flow">
+    <div class="tile"><div class="v">$1,000</div><div class="k">streamed to the worker each month</div></div>
+    <div class="arrow">&#8594;</div>
+    <div class="tile"><div class="v">$300</div><div class="k">advance the worker asks for</div></div>
+    <div class="arrow">&#8594;</div>
+    <div class="tile hl"><div class="v">$306</div><div class="k">owed to the lender at a 2% fee</div></div>
+    <div class="arrow">&#8594;</div>
+    <div class="tile"><div class="v">~10 days</div><div class="k">to repay, as the next ~$306 of pay vests</div></div>
+  </div>
+  <div class="bar-wrap">
+    <div class="bar-cap">The next month of pay after the advance</div>
+    <div class="bar"><div class="seg lend" style="width:30.6%">$306 to the lender</div><div class="seg work">$694 to the worker</div></div>
+    <div class="bar-axis"><span>day 0</span><span style="left:30.6%">~day 10: lien clears</span><span style="right:0">day 30</span></div>
+  </div>
+  <p class="note" style="margin-top:30px">Capital that turns over every ten days and earns 2% each time earns more than most lending, <strong>before losses and costs</strong>.</p>
+  <p class="note" style="margin-top:14px; font-size:18px; color:var(--muted)">The fee, the cap and the per-worker price are assumptions to test with the first employers, not results.</p>
+  <div class="foot"><span>Adelanto</span><span>7</span></div>
+</section>
+
+<!-- 8. Who it is for -->
+<section class="slide">
+  <p class="kicker">Who it is for first</p>
+  <h1>People already paid in stablecoins</h1>
+  <div class="who">
+    <div class="panel">
+      <div class="num" style="color:var(--sky)">Workers</div>
+      <h3>Remote workers and contractors</h3>
+      <p>Often paid across borders and by monthly invoice, they wait weeks for money they have already earned.</p>
+    </div>
+    <div class="panel">
+      <div class="num" style="color:var(--sky)">Employers</div>
+      <h3>Teams that already hold stablecoins</h3>
+      <p>Streaming pay costs them nothing new, and their workers get earned-wage access as a benefit.</p>
+    </div>
+  </div>
+  <p class="note" style="margin-top:40px; font-size:23px">Earned pay is free to withdraw. <strong>An advance costs one flat fee</strong> (2% on preprod), repaid automatically from the next withdrawals.</p>
+  <div class="foot"><span>Adelanto</span><span>8</span></div>
+</section>
+
+<!-- 9. Proof: live on preprod -->
+<section class="slide">
+  <p class="kicker">Proof it works</p>
+  <h1>A real advance, end to end, on preprod</h1>
+  <div class="proof">
+    <ol class="tl">
+      <li>A worker with the <strong>Lace</strong> wallet opens a Pay Account in the web app.</li>
+      <li>A <strong>1,000 tUSD</strong> stream pays into it over 2 hours.</li>
+      <li>The worker asks for a <strong>150 tUSD</strong> advance.</li>
+      <li>A lender funds and signs it; the worker approves in Lace.<br>
+        <a class="tx" href="https://preprod.cardanoscan.io/transaction/6b76f8a4f041c7a1f0f222413e649748ed810b534aa8c1ee0c524794dfb641d8">6b76f8a4&#8230; on Cardanoscan</a></li>
+      <li>The next withdrawal pays <strong>exactly 153 tUSD</strong> to the lender and the rest to the worker. The lien clears.<br>
+        <a class="tx" href="https://preprod.cardanoscan.io/transaction/7dcf3859b7fe579aa4720308a4e45e9e7a08ac11e3cef36bd9c774a02ed72e4a">7dcf3859&#8230; on Cardanoscan</a></li>
+    </ol>
+    <div class="sum">
+      <div class="eq">150 + 2%<br>= <span>153</span></div>
+      <p>The lender got back principal plus fee automatically, out of the worker's next withdrawal.</p>
+      <p class="small">An earlier command-line run on preprod: a 200 tUSD advance repaid as 204, and the 1,000 tUSD stream paid out exactly 1,000. Every transaction is linked in the repository README.</p>
+    </div>
+  </div>
+  <div class="foot"><span>Adelanto</span><span>9</span></div>
+</section>
+
+<!-- 10. Tested -->
+<section class="slide">
+  <p class="kicker">Proof it works</p>
+  <h1>Tested against its own specification</h1>
+  <div class="grid2">
+    <div class="panel">
+      <div class="v">24 + 28</div>
+      <h3>Cases the spec must accept and reject</h3>
+      <p>Every one is an on-chain Aiken test, including claims that try to slip out of a lien.</p>
+    </div>
+    <div class="panel">
+      <div class="v">Fuzzed</div>
+      <h3>Properties of the accounting rules</h3>
+      <p>The lender is never paid more than the debt, the worker's share is never negative, collateral only falls with time, the fee rounds up.</p>
+    </div>
+    <div class="panel">
+      <div class="v">Devnet</div>
+      <h3>End-to-end on a local Yaci chain</h3>
+      <p>The whole lifecycle, and the employer treasury including the spends it must refuse, run inside <span class="mono">just test</span>.</p>
+    </div>
+    <div class="panel">
+      <div class="v">Preprod</div>
+      <h3>Deployed and recorded</h3>
+      <p>Scripts, parameters and every demo transaction are in <span class="mono">deployments/preprod.json</span> and the README.</p>
+    </div>
+  </div>
+  <div class="foot"><span>Adelanto</span><span>10</span></div>
+</section>
+
+<!-- 11. Built with -->
+<section class="slide">
+  <p class="kicker">Built with</p>
+  <h1>Cardano developer tools, used as intended</h1>
+  <div class="stack">
+    <div class="panel">
+      <h3>cardano-init</h3>
+      <p>The starting scaffold: Aiken, Mesh and Yaci DevKit, with the build and test orchestration and the devnet harness kept.</p>
+    </div>
+    <div class="panel">
+      <h3>ContractsLibrary</h3>
+      <p>Linear vesting, unmodified, for every pay stream. Settings for parameters. Smart wallet for the employer treasury.</p>
+    </div>
+    <div class="panel">
+      <h3>Aiken</h3>
+      <p>The Pay Account validator and its tests, composed with the library's vesting math and withdraw-0 authorization.</p>
+    </div>
+    <div class="panel">
+      <h3>Mesh</h3>
+      <p>Transactions for every action, the command line and the Next.js web app with CIP-30 wallets.</p>
+    </div>
+    <div class="panel">
+      <h3>Yaci DevKit</h3>
+      <p>The local devnet that the end-to-end tests run on.</p>
+    </div>
+    <div class="panel">
+      <h3>Koios &middot; Demeter</h3>
+      <p>Preprod access through Koios with no key, or a Demeter Blockfrost port.</p>
+    </div>
+  </div>
+  <div class="foot"><span>Adelanto</span><span>11</span></div>
+</section>
+
+<!-- 12. Roadmap -->
+<section class="slide">
+  <p class="kicker">Roadmap</p>
+  <h1>What is limited today, and what comes next</h1>
+  <div class="road">
+    <div class="now">
+      <h3>Limits today</h3>
+      <ul>
+        <li><strong>Employer trust:</strong> after a stream's recovery time the employer can take back unclaimed pay, so lenders vet employers.</li>
+        <li><strong>One advance at a time</strong> per account, repaid only through withdrawals.</li>
+        <li><strong>Test asset:</strong> streams use tUSD, a test token.</li>
+        <li><strong>App server:</strong> the account registry and advance hand-off are not yet authenticated.</li>
+      </ul>
+    </div>
+    <div class="next">
+      <h3>Next</h3>
+      <ul>
+        <li><strong>Permissionless keeper</strong> that claims before the recovery time.</li>
+        <li><strong>Wallet-signed requests</strong> (CIP-8) in the app.</li>
+        <li><strong>Pooled lender vault</strong>, then a protocol share of each fee.</li>
+        <li><strong>Parameters governed by a DAO.</strong></li>
+        <li><strong>An audit</strong> and formal proofs of the spec's invariants.</li>
+      </ul>
+    </div>
+  </div>
+  <div class="foot"><span>Adelanto</span><span>12</span></div>
+</section>
+
+<!-- 13. Closing -->
+<section class="slide close">
+  <div class="rule"></div>
+  <div class="word">Adelanto</div>
+  <p class="tag">Your pay, the moment you earn it, and an advance when you need it sooner.</p>
+  <p class="repo"><a href="https://github.com/Manuel-dev01/adelanto">github.com/Manuel-dev01/adelanto</a></p>
+  <p class="run">Run it: <code>just build</code> &nbsp;<code>just test</code> &nbsp;<code>just frontend</code> &nbsp;with a CIP-30 wallet on preprod</p>
+  <p class="team" style="margin-top:40px">Olamiye Emmanuel &middot; GitHub Manuel-dev01</p>
+</section>
+
+</body>
+</html>
