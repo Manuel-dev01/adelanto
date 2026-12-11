@@ -22,7 +22,7 @@ just test       # Aiken tests, off-chain and frontend tests, then the full lifec
 just frontend   # the web app on http://localhost:3000, against preprod
 ```
 
-`just frontend` copies `frontend/.env.example` to `frontend/.env.local` on its first run. The first start installs and compiles the app, which takes a couple of minutes; on a fresh clone `just build` takes about 7 minutes and `just test` about 5. It works as is: it talks to preprod through [Koios](https://koios.rest), which needs no key. A `KOIOS_TOKEN` (higher rate limits) or a `BLOCKFROST_PROJECT_ID` can be set there; either stays on the server.
+`just frontend` copies `frontend/.env.example` to `frontend/.env.local` on its first run. The first start installs and compiles the app, which takes a couple of minutes; on a fresh clone `just build` takes about 7 minutes and `just test` about 5. It works as is: it talks to preprod through [Koios](https://koios.rest), which needs no key. A `KOIOS_TOKEN` (higher rate limits) or a `BLOCKFROST_PROJECT_ID` can be set there; either stays on the server. To use a [Demeter](https://demeter.run) Blockfrost port instead (free for this hackathon), set `BLOCKFROST_URL` to the port's endpoint and `BLOCKFROST_PROJECT_ID` to its API key. The CLI reads the same two variables from `off-chain/.env.local`.
 
 The app has a page per role: **Employer** (stream pay to a Pay Account), **Treasury** (create an employer treasury, deposit into it and fund streams from it), **Worker** (open a Pay Account, watch pay vest, withdraw, ask for an advance) and **Lender** (quote and sign advances, trigger repayments). Connect a CIP-30 wallet such as Lace or Eternl set to Preprod.
 
@@ -190,6 +190,25 @@ The test fixtures follow the shape of the library's own vesting tests; no code w
 ## How AI was used
 
 The project was built with Claude Code as a pair programmer, working from the `AGENTS.md` that `cardano-init` generates. Claude wrote most of the code, ran the tools, and drafted the docs. Separate Claude agents built the first version of the frontend and did the adversarial review of the validator. Every design decision that affects security was confirmed by me before it was made. [`FEEDBACK.md`](FEEDBACK.md) records where the AI got Cardano and Mesh details right, where it got them wrong, and what that cost.
+
+## Business model
+
+Earned pay is free to withdraw: a worker pays only the network fee. Money is made where a worker asks for money *before* it is earned, and from the employers who run payroll on it.
+
+**Who pays, and for what**
+
+| Revenue line | Who pays | How it works | Status |
+|---|---|---|---|
+| Advance fee | The worker, only when they take an advance | A flat fee on each advance, set in Settings (2% on preprod). It is added to the lien and repaid automatically from the worker's next withdrawals, before the worker is paid. | **Live in the contracts.** Today the whole fee goes to the lender. |
+| Lending book | — (Adelanto as the first lender) | Adelanto funds advances from its own capital and earns the fee. An advance is repaid from pay that is already streaming, usually within one pay period, so the same capital can be lent many times a year. | Operational; the lender flow runs on preprod. |
+| Employer plan | The employer | Payroll streaming, the payroll treasury and the dashboard, priced per active worker per month. Workers get earned-wage access as a benefit at no cost to the employer. | Product plan; the treasury and the streams it funds are live on preprod. |
+| Protocol share | Lenders | Once outside lenders join, a share of each advance fee goes to the protocol. This needs one more parameter in Settings and one more output check in `pay_account`. | Roadmap. |
+
+**Why the risk is low enough to price cheaply.** A payday lender has to collect. Adelanto does not: repayment comes first out of the worker's next withdrawals, and the chain enforces that order. An advance is capped at a share of pay that is already locked in the stream (50% on preprod), and streams the worker funds themselves do not count. What remains is the employer's ability to take back pay nobody has withdrawn once the stream's recovery time has passed. Lenders price that by vetting the employers whose streams they lend against ([Limitations](#limitations-and-roadmap)).
+
+**Unit economics, illustrative.** A worker streaming $1,000 a month asks for $300. At a 2% fee the lender is owed $306, and gets it back as the next ~$306 of pay vests, within about ten days at that rate. Capital that turns over every ten days and earns 2% each time earns more than most lending, before losses and costs. The fee, the cap and the per-worker price are assumptions to test with the first employers, not results.
+
+**Who it is for first.** Remote workers and contractors already paid in stablecoins, often across borders and by monthly invoice, who wait weeks for money they have already earned. Their employers already hold stablecoins, so streaming pay costs them nothing new.
 
 ## Limitations and roadmap
 
