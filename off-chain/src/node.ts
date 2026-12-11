@@ -28,11 +28,14 @@ export type Network = keyof typeof NETWORK_IDS;
 //     Blockfrost-compatible API; its faucet (YACI_ADMIN_URL) funds wallets.
 //   • INDEXER_URL absent → Blockfrost when BLOCKFROST_PROJECT_ID is set, else
 //     Koios, which works without a key (KOIOS_TOKEN raises its rate limits).
+//     BLOCKFROST_URL points Blockfrost at a compatible host instead of
+//     blockfrost.io, e.g. a Demeter port; the key goes in both headers those
+//     hosts read (project_id, dmtr-api-key).
 export type Provider = BlockfrostProvider | KoiosProvider | YaciProvider;
 
 export type ProviderConfig =
   | { kind: "yaci"; url: string; adminUrl?: string }
-  | { kind: "blockfrost"; projectId: string }
+  | { kind: "blockfrost"; projectId: string; url?: string }
   | { kind: "koios"; network: Network; token?: string };
 
 /** The roles of the protocol, each signing with its own wallet. */
@@ -78,9 +81,10 @@ export function loadEnv(envFiles = ["../.env", ".env.local", ".env"]): EnvResult
     provider = { kind: "yaci", url: indexerUrl, adminUrl: adminUrl || undefined };
   } else {
     const projectId = (process.env.BLOCKFROST_PROJECT_ID ?? "").trim();
+    const blockfrostUrl = (process.env.BLOCKFROST_URL ?? "").trim();
     const token = (process.env.KOIOS_TOKEN ?? "").trim();
     provider = projectId
-      ? { kind: "blockfrost", projectId }
+      ? { kind: "blockfrost", projectId, ...(blockfrostUrl && { url: blockfrostUrl }) }
       : { kind: "koios", network, token: token || undefined };
   }
   if (missing.length > 0) return { ok: false, missing };
@@ -110,7 +114,20 @@ export function createProvider(config: ProviderConfig): Provider {
     const host = config.network === "mainnet" ? "api" : config.network;
     return config.token ? new KoiosProvider(host, config.token) : new KoiosProvider(host);
   }
-  return new BlockfrostProvider(config.projectId);
+  if (config.url === undefined) return new BlockfrostProvider(config.projectId);
+  // Given a URL, Mesh's provider sends no key, so it is set on its client.
+  const provider = new BlockfrostProvider(blockfrostBase(config.url));
+  const client = (provider as unknown as { _axiosInstance: { defaults: { headers: { common: Record<string, string> } } } })
+    ._axiosInstance;
+  client.defaults.headers.common.project_id = config.projectId;
+  client.defaults.headers.common["dmtr-api-key"] = config.projectId;
+  return provider;
+}
+
+/** A Blockfrost-compatible base URL, ending in /api/v0. */
+export function blockfrostBase(url: string): string {
+  const trimmed = url.trim().replace(/\/+$/, "");
+  return /\/api\/v\d+$/.test(trimmed) ? trimmed : `${trimmed}/api/v0`;
 }
 
 /**

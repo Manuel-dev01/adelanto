@@ -69,6 +69,15 @@ export function upstream(): { baseUrl: string; headers: Record<string, string> }
   const name = network();
   const blockfrost = env("BLOCKFROST_PROJECT_ID");
   if (blockfrost) {
+    // BLOCKFROST_URL: a Blockfrost-compatible host such as a Demeter port,
+    // which reads the key from dmtr-api-key; blockfrost.io reads project_id.
+    const custom = env("BLOCKFROST_URL").replace(/\/+$/, "");
+    if (custom) {
+      return {
+        baseUrl: /\/api\/v\d+$/.test(custom) ? custom : `${custom}/api/v0`,
+        headers: { project_id: blockfrost, "dmtr-api-key": blockfrost },
+      };
+    }
     return {
       baseUrl: `https://cardano-${name}.blockfrost.io/api/v0`,
       headers: { project_id: blockfrost },
