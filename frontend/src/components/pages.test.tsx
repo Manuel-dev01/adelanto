@@ -174,6 +174,7 @@ describe("transaction progress", () => {
     expect(nextStep("UTxO Balance Insufficient").faucet).toBe(true);
     expect(nextStep("Failed to fetch").text).toMatch(/provider/);
     expect(nextStep("Something else").text).toMatch(/Nothing was sent/);
+    expect(nextStep("SUBMIT_FAILED: BadInputsUTxO ... CollateralContainsNonADA").text).toMatch(/already spent/);
   });
 });
 

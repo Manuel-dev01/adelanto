@@ -5,6 +5,7 @@ import { createContext, type ReactNode, useCallback, useContext, useEffect, useM
 
 import { loadChain } from "./chain";
 import { errorMessage } from "./errors";
+import { withLiveUtxos } from "./live-utxos";
 
 // A thin CIP-30 layer over window.cardano: list the injected wallets,
 // enable one, check its network, and read its address and balance. The
@@ -114,9 +115,9 @@ export function WalletProvider({ children }: { children: ReactNode }) {
       try {
         const source = injected()[id];
         if (source === undefined) throw new Error(`Wallet "${id}" is not installed in this browser`);
-        const api = await source.enable();
+        const raw = await source.enable();
         const chain = await loadChain();
-        const networkId = await api.getNetworkId();
+        const networkId = await raw.getNetworkId();
         if (networkId !== chain.config.networkId) {
           throw new Error(
             chain.config.networkId === 0
@@ -124,7 +125,22 @@ export function WalletProvider({ children }: { children: ReactNode }) {
               : `${source.name} is on a test network. Switch it to mainnet and connect again.`,
           );
         }
-        const { keyHash, address } = await chain.offchain.walletKeyHash(api);
+        const { keyHash, address } = await chain.offchain.walletKeyHash(raw);
+        // Offer only coins the chain still holds: wallets can lag a block or two.
+        const { cst } = chain.mesh;
+        const api = withLiveUtxos(raw, address, {
+          parse: (cbor) => {
+            const u = cst.fromTxUnspentOutput(cst.deserializeTxUnspentOutput(cbor));
+            return { ref: `${u.input.txHash}#${u.input.outputIndex}`, address: u.output.address };
+          },
+          fetchAt: async (at) =>
+            new Map(
+              (await chain.provider.fetchAddressUTxOs(at)).map((u) => [
+                `${u.input.txHash}#${u.input.outputIndex}`,
+                cst.toTxUnspentOutput(u).toCbor(),
+              ]),
+            ),
+        });
         const connected = { id, name: source.name ?? id, icon: source.icon, api, address, keyHash };
         setWallet(connected);
         remember(id);

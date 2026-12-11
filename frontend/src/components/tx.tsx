@@ -76,6 +76,13 @@ export function nextStep(message: string): { text: string; faucet?: boolean } {
   if (/(user|wallet).*(declin|reject|cancel|refus)|(declin|reject|cancel)ed by|code -?[23]\b/.test(m)) {
     return { text: "You declined in your wallet, so nothing was sent. Try again when you are ready." };
   }
+  // The ledger names a spent input first; the collateral errors that follow it
+  // come from the same missing coin, so this is checked before low funds.
+  if (/badinputsutxo|already been spent|unknown (input|utxo)|inputs? (do not|does not|don't) exist/.test(m)) {
+    return {
+      text: "Your wallet offered a coin that was already spent: it had not caught up with the chain yet. Nothing was sent. Wait a minute, then try again.",
+    };
+  }
   if (/insufficient|not enough|balance|collateral|utxo.*(fully )?depleted|no utxos/.test(m)) {
     return {
       text: "Your wallet needs more test ada (tADA) for the fee or the collateral. Get some from the testnet faucet, then try again.",
