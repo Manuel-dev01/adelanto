@@ -6,7 +6,7 @@ Adelanto ("advance" in Spanish) is earned-wage access on Cardano. An employer st
 
 It is built on the [ContractsLibrary](https://github.com/input-output-hk/contracts-library): pay streams are the library's **linear vesting** contract, unmodified, and protocol parameters live in a library **Settings** instance. Adelanto adds one validator, the worker's **Pay Account**, which the streams name as their beneficiary.
 
-Runs on **preprod** (see [Deployment](#preprod-deployment)). The stream asset is a test token, tUSD.
+Runs on **preprod** (see [Deployment](#preprod-deployment)). The stream asset is a test token, tUSD. Hosted web app: **https://adelanto-sandy.vercel.app** (preprod; connect a wallet set to Preprod).
 
 **Team:** Olamiye Emmanuel (solo) · GitHub [Manuel-dev01](https://github.com/Manuel-dev01)
 
@@ -23,6 +23,8 @@ just frontend   # the web app on http://localhost:3000, against preprod
 ```
 
 `just frontend` copies `frontend/.env.example` to `frontend/.env.local` on its first run. The first start installs and compiles the app, which takes a couple of minutes; on a fresh clone `just build` takes about 7 minutes and `just test` about 5. It works as is: it talks to preprod through [Koios](https://koios.rest), which needs no key. A `KOIOS_TOKEN` (higher rate limits) or a `BLOCKFROST_PROJECT_ID` can be set there; either stays on the server. To use a [Demeter](https://demeter.run) Blockfrost port instead (free for this hackathon), set `BLOCKFROST_URL` to the port's endpoint and `BLOCKFROST_PROJECT_ID` to its API key. The CLI reads the same two variables from `off-chain/.env.local`.
+
+**Hosting.** The hosted app is this same frontend on Vercel, reading preprod through Koios with no key. Server instances there share no disk, so the account registry and advance hand-offs live in Redis (Upstash, set through `KV_REST_API_URL` and `KV_REST_API_TOKEN`); locally they stay in a JSON file. Vercel cannot run Aiken, so the app is built locally from a clean clone and uploaded prebuilt: `just build`, then from the repo root `vercel build --prod` and `vercel deploy --prebuilt --prod`, after `vercel link` in `frontend/` and copying its `.vercel/` folder to the repo root with `"rootDirectory": "frontend"` in its `project.json` settings.
 
 The app has a page per role: **Employer** (stream pay to a Pay Account), **Treasury** (create an employer treasury, deposit into it and fund streams from it), **Worker** (open a Pay Account, watch pay vest, withdraw, ask for an advance) and **Lender** (quote and sign advances, trigger repayments). Connect a CIP-30 wallet such as Lace or Eternl set to Preprod.
 
