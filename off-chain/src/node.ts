@@ -11,6 +11,7 @@ import {
 } from "@meshsdk/core";
 
 import type { AccountParams } from "./adelanto/scripts.js";
+import type { TreasuryDeployment } from "./adelanto/treasury.js";
 import { chainTime, type SettingsDeployment } from "./settings.js";
 
 // Node-only helpers: configuration from the environment, the deployment file,
@@ -177,6 +178,8 @@ export type Deployment = {
   network: string;
   settings: SettingsDeployment;
   accounts: Record<string, AccountParams>;
+  /** The employer treasury (spec/treasury.md), once `treasury-init` has run. */
+  treasury?: TreasuryDeployment;
 };
 
 export const DEPLOYMENT_FILE = "adelanto.json";
