@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import { formatAda, shorten } from "@/lib/format";
 import { type TxState, useTx } from "@/lib/hooks";
+import { useWallet } from "@/lib/wallet";
 
 import { ArrowUpRight, Check, DotsThree, Warning, X } from "./icons";
 
@@ -14,32 +15,49 @@ import { ArrowUpRight, Check, DotsThree, Warning, X } from "./icons";
 
 export type TxStep = "building" | "wallet";
 
-/** What an action passes to `signing` when the wallet is about to be asked. */
-type Signing = (built?: { fee: bigint }) => void;
+/**
+ * What an action passes to `signing` when the wallet is about to be asked:
+ * the built transaction (for its fee) and, if it has one, a summary of what
+ * that transaction moves, which replaces the one shown before building.
+ */
+type Signing = (built?: { fee: bigint }, summary?: string) => void;
 
 export type TxAction = (ctx: { signing: Signing }) => Promise<string>;
 
 export type TxFlow = ReturnType<typeof useTxFlow>;
 
+/** The provider can lag the block it just reported; read the balance again after this. */
+const BALANCE_RECHECK_MS = 8_000;
+
 export function useTxFlow(onConfirmed?: () => void) {
-  const tx = useTx(onConfirmed);
+  const { refreshBalance } = useWallet();
+  const refresh = useRef(refreshBalance);
+  refresh.current = refreshBalance;
+  // Every confirmed transaction changes the wallet, so its balance is read
+  // here rather than by each caller: once now and once a little later.
+  const tx = useTx(() => {
+    onConfirmed?.();
+    void refresh.current();
+    setTimeout(() => void refresh.current(), BALANCE_RECHECK_MS);
+  });
   const [step, setStep] = useState<TxStep>("building");
   const [fee, setFee] = useState<bigint | null>(null);
   const [summary, setSummary] = useState<string | null>(null);
-  const last = useRef<{ label: string; action: TxAction; summary?: string } | null>(null);
+  const last = useRef<{ label: string; action: TxAction } | null>(null);
   const { run: runTx } = tx;
 
   const run = useCallback(
     async (label: string, action: TxAction, detail?: string) => {
-      last.current = { label, action, summary: detail };
+      last.current = { label, action };
       setStep("building");
       setFee(null);
       setSummary(detail ?? null);
       await runTx(label, () =>
         action({
-          signing: (built) => {
+          signing: (built, rebuilt) => {
             setStep("wallet");
             if (built) setFee(built.fee);
+            if (rebuilt !== undefined) setSummary(rebuilt);
           },
         }),
       );
@@ -47,9 +65,11 @@ export function useTxFlow(onConfirmed?: () => void) {
     [runTx],
   );
 
+  // A retry rebuilds from the chain as it is now, so the amounts can differ:
+  // the earlier summary is dropped and the rebuilt transaction reports its own.
   const retry = useCallback(() => {
     const previous = last.current;
-    if (previous) void run(previous.label, previous.action, previous.summary);
+    if (previous) void run(previous.label, previous.action);
   }, [run]);
 
   return { ...tx, run, retry, step, fee, summary };

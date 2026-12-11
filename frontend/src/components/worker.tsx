@@ -26,7 +26,7 @@ import {
   X,
 } from "./icons";
 import { type Asset, schedulesOf, shortDate, StreamList } from "./streams";
-import { earnedAt, formatDecimal, formatRate, fractionDone, ratePerSecond, RollingNumber, type Schedule, useTick } from "./ticker";
+import { earnedAt, formatDecimal, formatRate, fractionDone, nowMarkerLeft, ratePerSecond, RollingNumber, type Schedule, useTick } from "./ticker";
 import { TxProgress, useTxFlow } from "./tx";
 import {
   Badge,
@@ -555,9 +555,14 @@ function Hero({
                 );
               })}
             </div>
+            <div className="day-now-row">
+              <span className="day-now-mark accent-text" style={{ left: nowMarkerLeft(progress) }}>
+                <span aria-hidden="true">▲</span>
+                Now
+              </span>
+            </div>
             <div className="day-legend">
               <span>{shortDate(start, withTime)}</span>
-              <span className="accent-text">▲ Now</span>
               <span>{shortDate(end, withTime)}</span>
             </div>
           </>

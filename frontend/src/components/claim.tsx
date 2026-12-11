@@ -40,8 +40,8 @@ export function runClaim(
   return flow.run(
     role === "owner" ? "Withdraw" : "Withdrawal for repayment",
     async ({ signing }) => {
-      const { built } = await chain.adelanto.claim(wallet.api, asParams(account.params), params, role);
-      signing(built);
+      const { built, plan } = await chain.adelanto.claim(wallet.api, asParams(account.params), params, role);
+      signing(built, splitSummary(plan, role));
       await built.sign();
       await built.submit();
       return built.txHash;

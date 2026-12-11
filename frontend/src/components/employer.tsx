@@ -43,14 +43,11 @@ export function RatePreview({ total, ms }: { total: bigint | null; ms: number | 
 
 export function EmployerView() {
   const { chain, error: chainError } = useChain();
-  const { wallet, balance, refreshBalance } = useWallet();
+  const { wallet, balance } = useWallet();
   const accounts = useLoad(() => listAccounts(), []);
   const params = useLoad(chain ? () => fetchParams(chain) : null, [chain]);
   const streams = useLoad(chain && wallet ? () => fetchAllStreams(chain) : null, [chain, wallet?.keyHash]);
-  const flow = useTxFlow(() => {
-    streams.reload();
-    void refreshBalance();
-  });
+  const flow = useTxFlow(streams.reload);
 
   const [accountId, setAccountId] = useState("");
   const [amount, setAmount] = useState("1000");

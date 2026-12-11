@@ -3,6 +3,7 @@ import type { ClaimPlan } from "adelanto-off-chain";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { type Chain, loadChain } from "@/lib/chain";
 import type { TxState } from "@/lib/hooks";
 import { WalletProvider } from "@/lib/wallet";
 
@@ -13,9 +14,9 @@ import { BottomNav, Header } from "./header";
 import { Home } from "./home";
 import { LenderView } from "./lender";
 import { ThemeToggle } from "./theme";
-import { earnedAt, formatRate, ratePerSecond, RollingNumber } from "./ticker";
+import { earnedAt, formatRate, nowMarkerLeft, ratePerSecond, RollingNumber } from "./ticker";
 import { TreasuryView } from "./treasury";
-import { nextStep, type TxFlow, TxProgress } from "./tx";
+import { nextStep, type TxAction, type TxFlow, TxProgress, useTxFlow } from "./tx";
 import { Dialog, Segments, Steps } from "./ui";
 import { WorkerView } from "./worker";
 
@@ -23,6 +24,12 @@ import { WorkerView } from "./worker";
 // would with no server, and the pages must still render and say why.
 
 vi.mock("next/navigation", () => ({ usePathname: () => "/worker" }));
+
+// The real chain loader, which a test can stand in for once.
+vi.mock("@/lib/chain", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/chain")>();
+  return { ...actual, loadChain: vi.fn(actual.loadChain) };
+});
 
 beforeEach(() => {
   vi.stubGlobal(
@@ -176,6 +183,46 @@ describe("transaction progress", () => {
     expect(nextStep("Something else").text).toMatch(/Nothing was sent/);
     expect(nextStep("SUBMIT_FAILED: BadInputsUTxO ... CollateralContainsNonADA").text).toMatch(/already spent/);
   });
+
+  it("shows the summary of the transaction actually built, also on a retry", async () => {
+    vi.mocked(loadChain).mockResolvedValue({} as Chain);
+    // First attempt: built, then declined. Second: fails before building.
+    // Third: built again, from a later chain state.
+    const summaries = ["443 tUSD: 153 to the lender, 290 to you", null, "460 tUSD: 153 to the lender, 307 to you"];
+    let attempt = 0;
+    const action: TxAction = async ({ signing }) => {
+      const summary = summaries[attempt++];
+      if (summary === null) throw new Error("Failed to fetch");
+      signing({ fee: 190_000n }, summary);
+      throw new Error("Wallet error 2: user declined to sign");
+    };
+    function Probe() {
+      const flow = useTxFlow();
+      return (
+        <>
+          <button type="button" onClick={() => void flow.run("Withdraw", action, "440 tUSD: planned")}>
+            Start
+          </button>
+          <TxProgress flow={flow} />
+        </>
+      );
+    }
+    try {
+      withWallet(<Probe />);
+      fireEvent.click(screen.getByRole("button", { name: "Start" }));
+      expect(await screen.findByText(summaries[0]!)).toBeTruthy();
+      expect(screen.queryByText("440 tUSD: planned")).toBeNull();
+
+      fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+      expect(await screen.findByText(/provider did not answer/)).toBeTruthy();
+      expect(screen.queryByText(/443 tUSD/)).toBeNull();
+
+      fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+      expect(await screen.findByText(summaries[2]!)).toBeTruthy();
+    } finally {
+      vi.mocked(loadChain).mockRestore();
+    }
+  });
 });
 
 describe("pieces", () => {
@@ -223,5 +270,13 @@ describe("pieces", () => {
     expect(formatRate(0.000386)).toBe("0.0003860");
     const { container } = render(<RollingNumber text="12.5" />);
     expect(container.querySelectorAll(".roll-digit").length).toBe(3);
+  });
+
+  it("puts the Now label at the time elapsed, kept inside the timeline", () => {
+    expect(nowMarkerLeft(0.95)).toBe("clamp(16px, 95%, calc(100% - 16px))");
+    expect(nowMarkerLeft(0.123456)).toBe("clamp(16px, 12.35%, calc(100% - 16px))");
+    expect(nowMarkerLeft(-0.2)).toBe("clamp(16px, 0%, calc(100% - 16px))");
+    expect(nowMarkerLeft(1.5)).toBe("clamp(16px, 100%, calc(100% - 16px))");
+    expect(nowMarkerLeft(Number.NaN)).toBe("clamp(16px, 0%, calc(100% - 16px))");
   });
 });

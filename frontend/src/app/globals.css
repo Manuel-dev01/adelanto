@@ -1852,6 +1852,26 @@ input[type="range"] {
 .day-now {
   background: var(--sky);
 }
+.day-now-row {
+  position: relative;
+  height: 26px;
+  margin-top: 2px;
+}
+.day-now-mark {
+  position: absolute;
+  top: 0;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  font-size: 12px;
+  line-height: 1.1;
+  white-space: nowrap;
+  transition: left 1s;
+}
+.day-now-mark > span {
+  font-size: 9px;
+}
 .day-legend {
   display: flex;
   justify-content: space-between;

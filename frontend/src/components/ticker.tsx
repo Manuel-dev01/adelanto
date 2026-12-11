@@ -35,6 +35,19 @@ export function earnedAt(schedules: Schedule[], now: number): number {
   return schedules.reduce((sum, s) => sum + s.total * fractionDone(s, now), 0);
 }
 
+/** About half the width of the "Now" label under the timeline. */
+const NOW_HALF_WIDTH = 16;
+
+/**
+ * Where the "Now" label sits under the timeline, as a CSS `left` value for a
+ * centred label: at `progress` (0 to 1) along it, but kept far enough from
+ * either edge for the label to stay whole.
+ */
+export function nowMarkerLeft(progress: number): string {
+  const pct = Number.isFinite(progress) ? Math.max(0, Math.min(1, progress)) * 100 : 0;
+  return `clamp(${NOW_HALF_WIDTH}px, ${Number(pct.toFixed(2))}%, calc(100% - ${NOW_HALF_WIDTH}px))`;
+}
+
 /** Pay per second across the streams that are vesting at `now`. */
 export function ratePerSecond(schedules: Schedule[], now: number): number {
   return schedules
