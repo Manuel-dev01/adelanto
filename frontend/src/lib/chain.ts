@@ -54,8 +54,11 @@ async function connect(): Promise<Chain> {
     import("@contracts-library/meshjs"),
   ]);
   const base = `${window.location.origin}/api/provider`;
-  const provider =
-    config.provider === "blockfrost" ? new mesh.BlockfrostProvider(base) : new mesh.KoiosProvider(base);
+  // A failed read throws rather than reading as an empty address (see strictUtxoReads).
+  const provider = offchain.strictUtxoReads(
+    config.provider === "blockfrost" ? new mesh.BlockfrostProvider(base) : new mesh.KoiosProvider(base),
+    config.provider,
+  );
   const settings = offchain.settingsRefFor(config.settings, config.networkId);
   const adelanto = new offchain.Adelanto({ provider, network: config.network, settings });
   const treasury = new offchain.Treasury({ provider, network: config.network });

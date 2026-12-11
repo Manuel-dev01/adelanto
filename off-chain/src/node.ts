@@ -1,4 +1,5 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { setDefaultAutoSelectFamilyAttemptTimeout } from "node:net";
 
 import { config as loadDotenv } from "dotenv";
 import {
@@ -10,6 +11,8 @@ import {
   YaciProvider,
 } from "@meshsdk/core";
 
+import { strictUtxoReads } from "./strict-provider.js";
+
 import type { AccountParams } from "./adelanto/scripts.js";
 import type { TreasuryDeployment } from "./adelanto/treasury.js";
 import { chainTime, type SettingsDeployment } from "./settings.js";
@@ -17,6 +20,12 @@ import { chainTime, type SettingsDeployment } from "./settings.js";
 // Node-only helpers: configuration from the environment, the deployment file,
 // and a provider plus one wallet per role. Frontends import the package root,
 // never this module (it pulls in `node:fs` via dotenv).
+
+// Node tries a host's IPv6 and IPv4 addresses in turn, 250 ms each. Where
+// IPv6 is unreachable (WSL) and a TLS host takes longer to accept, every
+// attempt fails with ETIMEDOUT, and Mesh providers read the failure as an
+// address with no UTxOs. Each attempt gets two seconds instead.
+setDefaultAutoSelectFamilyAttemptTimeout(2_000);
 
 const NETWORK_IDS = { preview: 0, preprod: 0, mainnet: 1 } as const;
 export type Network = keyof typeof NETWORK_IDS;
@@ -112,16 +121,17 @@ export function createProvider(config: ProviderConfig): Provider {
   if (config.kind === "koios") {
     // Koios names mainnet "api"; with no token it serves the public tier.
     const host = config.network === "mainnet" ? "api" : config.network;
-    return config.token ? new KoiosProvider(host, config.token) : new KoiosProvider(host);
+    const koios = config.token ? new KoiosProvider(host, config.token) : new KoiosProvider(host);
+    return strictUtxoReads(koios, "koios");
   }
-  if (config.url === undefined) return new BlockfrostProvider(config.projectId);
+  if (config.url === undefined) return strictUtxoReads(new BlockfrostProvider(config.projectId), "blockfrost");
   // Given a URL, Mesh's provider sends no key, so it is set on its client.
   const provider = new BlockfrostProvider(blockfrostBase(config.url));
   const client = (provider as unknown as { _axiosInstance: { defaults: { headers: { common: Record<string, string> } } } })
     ._axiosInstance;
   client.defaults.headers.common.project_id = config.projectId;
   client.defaults.headers.common["dmtr-api-key"] = config.projectId;
-  return provider;
+  return strictUtxoReads(provider, "blockfrost");
 }
 
 /** A Blockfrost-compatible base URL, ending in /api/v0. */

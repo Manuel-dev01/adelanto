@@ -9,3 +9,4 @@
 export * from "./adelanto/index.js";
 export * from "./blueprint.js";
 export * from "./settings.js";
+export * from "./strict-provider.js";
