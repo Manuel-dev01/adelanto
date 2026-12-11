@@ -41,6 +41,7 @@ just -f off-chain/Justfile quote                  # how much the worker can borr
 just -f off-chain/Justfile advance 200            # lender pays 200 now; the account owes 204
 just -f off-chain/Justfile claim                  # repays the lender first, then the worker
 just -f off-chain/Justfile claim worker lender    # the lender can trigger a withdrawal too
+just -f off-chain/Justfile keeper --dry-run       # as the lender: claim before a stream's recovery time (--once, --min, --margin)
 just -f off-chain/Justfile offer <request id>     # as the lender, fund an advance a worker requested in the web app
 just -f off-chain/Justfile status
 
@@ -215,10 +216,10 @@ Earned pay is free to withdraw: a worker pays only the network fee. Money is mad
 
 ## Limitations and roadmap
 
-- **Locker trust.** A stream's employer can recover unclaimed pay after the stream's recovery time, and the lender is responsible for vetting the employers behind the streams it lends against. A permissionless keeper that claims before recovery is future work.
+- **Locker trust.** A stream's employer can recover unclaimed pay after the stream's recovery time, and the lender is responsible for vetting the employers behind the streams it lends against. The lender's keeper (`just -f off-chain/Justfile keeper`) claims for the lender before then: when a claim would pay it at least `--min`, when it would clear the debt, and regardless of either within `--margin` hours of a recovery time. It runs with the lender's own key; a permissionless keeper is future work.
 - **One advance at a time** per account, repaid only through claims.
 - **Test asset.** The demo stream asset is a test token; with ada as the stream asset, a debt's value would move with ada.
-- **Frontend store.** The account registry and the advance hand-off are kept by the app's server without authentication; wallet-signed requests (CIP-8) are next.
+- **Frontend store.** The account and treasury registries and the advance hand-off are kept by the app's server. Each change is signed with the wallet of the party it belongs to (CIP-30 `signData`, CIP-8): a short message naming the action, the API path, a hash of the request, the time and a one-time nonce, which the server checks. The server does not read the chain itself: a "completed" record is the worker's or the lender's word, and the transaction on chain is the truth.
 - **Treasury.** The treasury pins where money goes and who can recover it, not which Pay Account or schedule a stream names, and has no tUSD spending limit (the library's limits count ada only); its admin can still close it. On the CLI and the Treasury page, deployed on preprod (above); its end-to-end test, including the refused spends, runs on the devnet. See [`spec/treasury.md`](spec/treasury.md) §7.
 - **Next:** a pooled lender vault, parameters governed by a DAO, an audit, and formal proofs of the spec's invariants.
 

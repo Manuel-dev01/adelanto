@@ -350,7 +350,7 @@
     <div class="panel risk">
       <div class="num">Remaining risk</div>
       <p>After a stream's recovery time, the employer can take back pay nobody has withdrawn.</p>
-      <p>Lenders price this by vetting the employers behind the streams they lend against, and can trigger a claim before then.</p>
+      <p>Lenders price this by vetting the employers behind the streams they lend against, and run a keeper that claims for them before then.</p>
       <p>Neither Adelanto nor the pre-release ContractsLibrary is audited yet.</p>
     </div>
   </div>
@@ -532,14 +532,13 @@
         <li><strong>Employer trust:</strong> after a stream's recovery time the employer can take back unclaimed pay, so lenders vet employers.</li>
         <li><strong>One advance at a time</strong> per account, repaid only through withdrawals.</li>
         <li><strong>Test asset:</strong> streams use tUSD, a test token.</li>
-        <li><strong>App server:</strong> the account registry and advance hand-off are not yet authenticated.</li>
+        <li><strong>App server:</strong> every change is wallet-signed (CIP-8), but the server does not read the chain; the transaction is the truth.</li>
       </ul>
     </div>
     <div class="next">
       <h3>Next</h3>
       <ul>
-        <li><strong>Permissionless keeper</strong> that claims before the recovery time.</li>
-        <li><strong>Wallet-signed requests</strong> (CIP-8) in the app.</li>
+        <li><strong>Permissionless keeper:</strong> today the lender's own keeper claims before the recovery time.</li>
         <li><strong>Pooled lender vault</strong>, then a protocol share of each fee.</li>
         <li><strong>Parameters governed by a DAO.</strong></li>
         <li><strong>An audit</strong> and formal proofs of the spec's invariants.</li>
