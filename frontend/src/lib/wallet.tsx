@@ -157,14 +157,29 @@ export function WalletProvider({ children }: { children: ReactNode }) {
   );
 
   // Reconnect to the wallet used last time, if it still allows this site.
+  // Extensions inject window.cardano a little after load, so look for a few
+  // seconds before giving up.
   useEffect(() => {
     const id = remembered();
     if (id === null) return;
-    const timer = setTimeout(async () => {
+    let stopped = false;
+    let tries = 0;
+    let timer: ReturnType<typeof setTimeout>;
+    const attempt = async () => {
+      if (stopped) return;
       const source = injected()[id];
-      if (source?.isEnabled && (await source.isEnabled().catch(() => false))) await connect(id);
-    }, 400);
-    return () => clearTimeout(timer);
+      if (source === undefined) {
+        tries += 1;
+        if (tries < 20) timer = setTimeout(attempt, 250);
+        return;
+      }
+      if (source.isEnabled && (await source.isEnabled().catch(() => false)) && !stopped) await connect(id);
+    };
+    timer = setTimeout(attempt, 250);
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+    };
   }, [connect]);
 
   const disconnect = useCallback(() => {
