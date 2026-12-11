@@ -7,3 +7,4 @@ next-env.d.ts
 .env*.local
 # The account registry and advance hand-offs (local runtime data)
 .data/
+.vercel
