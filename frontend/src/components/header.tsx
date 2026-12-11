@@ -9,6 +9,7 @@ import { useWallet } from "@/lib/wallet";
 
 const LINKS = [
   { href: "/employer", label: "Employer" },
+  { href: "/treasury", label: "Treasury" },
   { href: "/worker", label: "Worker" },
   { href: "/lender", label: "Lender" },
 ];

@@ -505,6 +505,15 @@ dl.kv dd {
   font-variant-numeric: tabular-nums;
 }
 
+ul.rules {
+  margin: 0 0 12px;
+  padding-left: 20px;
+}
+
+ul.rules li {
+  margin: 4px 0;
+}
+
 ol.steps {
   padding-left: 1.2rem;
 }

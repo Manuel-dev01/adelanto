@@ -8,6 +8,7 @@ import type {
   Params,
   SettingsRef,
   Stream,
+  Treasury,
 } from "adelanto-off-chain";
 
 import { getConfig } from "./api";
@@ -25,6 +26,8 @@ type Library = typeof import("@contracts-library/meshjs");
 export type Chain = {
   config: PublicConfig;
   adelanto: Adelanto;
+  /** The employer treasury client (library smart wallet). */
+  treasury: Treasury;
   provider: IFetcher & ISubmitter;
   settings: SettingsRef;
   offchain: OffChain;
@@ -55,7 +58,8 @@ async function connect(): Promise<Chain> {
     config.provider === "blockfrost" ? new mesh.BlockfrostProvider(base) : new mesh.KoiosProvider(base);
   const settings = offchain.settingsRefFor(config.settings, config.networkId);
   const adelanto = new offchain.Adelanto({ provider, network: config.network, settings });
-  return { config, adelanto, provider, settings, offchain, mesh, library };
+  const treasury = new offchain.Treasury({ provider, network: config.network });
+  return { config, adelanto, treasury, provider, settings, offchain, mesh, library };
 }
 
 export const asParams = (p: AccountParamsJson): AccountParams => p;

@@ -5,6 +5,7 @@ import { WalletProvider } from "@/lib/wallet";
 
 import { Header } from "./header";
 import { Home } from "./home";
+import { TreasuryView } from "./treasury";
 import { WorkerView } from "./worker";
 
 // Smoke renders, offline and without a wallet: every request fails, as it
@@ -56,5 +57,17 @@ describe("worker view", () => {
       </WalletProvider>,
     );
     expect(screen.getByText(/Connect your wallet to see or open your Pay Account/)).toBeTruthy();
+  });
+});
+
+describe("treasury view", () => {
+  it("asks for a wallet", () => {
+    render(
+      <WalletProvider>
+        <TreasuryView />
+      </WalletProvider>,
+    );
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Treasury");
+    expect(screen.getByText(/Connect your wallet to see or create your treasury/)).toBeTruthy();
   });
 });
