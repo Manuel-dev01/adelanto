@@ -181,6 +181,9 @@ The funded stream sits at the vesting address with the same datum shape as any o
 | [Mesh SDK](https://github.com/MeshJS/mesh) v2.0.1 | off-chain and frontend dependency | Apache-2.0 |
 | [Aiken stdlib](https://github.com/aiken-lang/stdlib) v4.0.0 and [fuzz](https://github.com/aiken-lang/fuzz) v3.0.0 | on-chain dependencies | Apache-2.0 |
 | [Next.js](https://github.com/vercel/next.js), React | frontend dependencies | MIT |
+| [Phosphor Icons](https://github.com/phosphor-icons/react) (`@phosphor-icons/react` 2.1.10) | frontend dependency (icons) | MIT |
+| [Familjen Grotesk](https://fonts.google.com/specimen/Familjen+Grotesk) and [JetBrains Mono](https://fonts.google.com/specimen/JetBrains+Mono), loaded with `next/font/google` (served from the app, no CDN at runtime) | `frontend/src/app/layout.tsx` | SIL Open Font License 1.1 |
+| City photo used behind the hero sections, referenced by URL from Unsplash ([image](https://images.unsplash.com/photo-1477959858617-67f85cf4f1df)) | `frontend/src/app/globals.css` | [Unsplash License](https://unsplash.com/license) |
 
 The test fixtures follow the shape of the library's own vesting tests; no code was copied from them.
 
