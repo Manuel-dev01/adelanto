@@ -8,6 +8,7 @@ import { type AccountParams, hasPayAccount } from "./adelanto/scripts.js";
 import { AdelantoSettings, launchAdelantoSettings } from "./adelanto/settings.js";
 import { TEST_USD_NAME, testUsdPolicy } from "./adelanto/test-asset.js";
 import { decodeMemberSettings, Treasury, type TreasuryDeployment } from "./adelanto/treasury.js";
+import { signRequest } from "./signed-request.js";
 import {
   type ChainEnv,
   createProvider,
@@ -206,15 +207,16 @@ async function offer(id: string, appUrl: string) {
   const lender = await ctx.wallet("lender");
   const { built, plan } = await adelanto.advance(lender, params, BigInt(request.principal));
   await built.sign({ signers: lender });
-  await call(`/api/advances/${encodeURIComponent(id)}`, {
-    method: "POST",
-    body: JSON.stringify({
-      action: "offer",
-      tx: built.toJSON(),
-      lenderAddress: await lender.getChangeAddress(),
-      debt: plan.debt.toString(),
-    }),
+  // The app takes an offer only with the lender's signature over it (CIP-8).
+  const { address } = await walletKeyHash(lender);
+  const target = `/api/advances/${encodeURIComponent(id)}`;
+  const body = { action: "offer", tx: built.toJSON(), lenderAddress: address, debt: plan.debt.toString() };
+  const auth = await signRequest((payload) => lender.signData(payload, address), address, {
+    action: "offer",
+    target,
+    body,
   });
+  await call(target, { method: "POST", body: JSON.stringify({ ...body, auth }) });
   console.log(`Offered ${request.principal} tUSD to account ${request.accountId.slice(0, 12)}…, owed ${plan.debt}.`);
   console.log(`  tx (signed by the lender, waiting for the worker): ${built.txHash}`);
 }
