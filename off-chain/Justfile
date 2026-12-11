@@ -67,5 +67,25 @@ quote name="worker": _install
 advance amount name="worker": _install
     npx tsx src/cli.ts advance {{amount}} {{name}}
 
+# Create the employer treasury (spec/treasury.md): a library smart wallet that
+# pays only into streams to Pay Accounts, with the employer as admin and its
+# 1-of-1 member. <max_fee_ada> caps the fee a treasury spend may pay.
+treasury-init max_fee_ada="3" delay="0": _install
+    npx tsx src/cli.ts treasury-init {{max_fee_ada}} {{delay}}
+
+# Deposit <amount> tUSD and <ada> ada (for stream deposits and fees) from the
+# employer into the treasury.
+treasury-deposit amount ada="20": _install
+    npx tsx src/cli.ts treasury-deposit {{amount}} {{ada}}
+
+# The treasury's holdings, members and restrictions.
+treasury-status: _install
+    npx tsx src/cli.ts treasury-status
+
+# Stream <amount> tUSD from the treasury to account <name> over <minutes>, in
+# one transaction (the employer signs as operator; the treasury pays the fee).
+treasury-stream amount minutes name="worker": _install
+    npx tsx src/cli.ts stream {{amount}} {{minutes}} {{name}} --from-treasury
+
 clean:
     @rm -rf node_modules dist

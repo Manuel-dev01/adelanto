@@ -1,5 +1,5 @@
 import type { BuiltTx, MeshWallet } from "@meshsdk/core";
-import { vestedQuantity } from "@contracts-library/meshjs";
+import { vestedQuantity, vestingScriptAddress } from "@contracts-library/meshjs";
 
 import { Adelanto, walletKeyHash } from "./adelanto/client.js";
 import type { Params } from "./adelanto/data.js";
@@ -7,6 +7,7 @@ import { quantityOf, unitOf } from "./adelanto/parts.js";
 import { hasPayAccount } from "./adelanto/scripts.js";
 import { AdelantoSettings, launchAdelantoSettings } from "./adelanto/settings.js";
 import { TEST_USD_NAME, testUsdPolicy } from "./adelanto/test-asset.js";
+import { decodeMemberSettings, Treasury, type TreasuryDeployment } from "./adelanto/treasury.js";
 import {
   type ChainEnv,
   createProvider,
@@ -34,10 +35,13 @@ import {
 //   npx tsx src/cli.ts settings-init [maxAdvanceBps] [feeBps] [applyDelayMs]
 //   npx tsx src/cli.ts mint-tusd <amount> [employer|lender]
 //   npx tsx src/cli.ts open-account [name]
-//   npx tsx src/cli.ts stream <amount> <minutes> [name]
+//   npx tsx src/cli.ts stream <amount> <minutes> [name] [--from-treasury]
 //   npx tsx src/cli.ts quote [name]
 //   npx tsx src/cli.ts advance <amount> [name]
 //   npx tsx src/cli.ts claim [name] [lender]
+//   npx tsx src/cli.ts treasury-init [maxFeeAda] [applyDelayMs]
+//   npx tsx src/cli.ts treasury-deposit <amount> [ada]
+//   npx tsx src/cli.ts treasury-status
 
 type Context = {
   env: ChainEnv;
@@ -206,6 +210,102 @@ async function stream(amount: bigint, minutes: number, name: string) {
   await send(ctx, built, employer, `Streaming ${amount} to "${name}" until ${new Date(end).toISOString()}.`);
 }
 
+function requireTreasury(deployment: Deployment): TreasuryDeployment {
+  if (deployment.treasury === undefined) {
+    throw new Error(`No treasury in ${DEPLOYMENT_FILE}. Create one: just treasury-init`);
+  }
+  return deployment.treasury;
+}
+
+async function streamFromTreasury(amount: bigint, minutes: number, name: string) {
+  const ctx = await connect();
+  const deployment = requireDeployment();
+  const { adelanto, settings } = await client(ctx, deployment);
+  const treasuryDeployment = requireTreasury(deployment);
+  // The employer is the payroll operator: the treasury's 1-of-1 member.
+  const operator = await ctx.wallet("employer");
+  const { params } = await settings.read();
+  const scripts = adelanto.account(account(deployment, name));
+  const start = await adelanto.now();
+  const end = start + minutes * 60_000;
+  const treasury = new Treasury({ provider: ctx.provider, network: ctx.network });
+  const built = await treasury.fundStream(operator, treasuryDeployment, {
+    accountHash: scripts.hash,
+    policyId: params.streamPolicyId,
+    assetName: params.streamAssetName,
+    total: amount,
+    startTime: start,
+    endTime: end,
+    recoveryTime: end + 24 * 60 * 60_000,
+  });
+  await built.sign();
+  await built.submit();
+  await waitForTx(ctx.provider, built.txHash, treasury.scripts(treasuryDeployment).address);
+  console.log(`Streaming ${amount} from the treasury to "${name}" until ${new Date(end).toISOString()}.`);
+  console.log(`  tx: ${built.txHash}\n  fee (paid by the treasury): ${built.fee} lovelace`);
+}
+
+async function treasuryInit(maxFeeAda: number, applyDelay: number) {
+  const ctx = await connect();
+  const deployment = requireDeployment();
+  if (deployment.treasury !== undefined) {
+    throw new Error(`${DEPLOYMENT_FILE} already has a treasury. Remove its "treasury" entry to create another.`);
+  }
+  const employer = await ctx.wallet("employer");
+  const treasury = new Treasury({ provider: ctx.provider, network: ctx.network });
+  const members = await treasury.launchSettings(employer, { applyDelay });
+  await send(ctx, members.built, employer, "Treasury members' Settings launched (the employer, 1-of-1).");
+  const { built, deployment: treasuryDeployment } = await treasury.create(employer, members.settings, {
+    maxFee: Math.round(maxFeeAda * 1_000_000),
+  });
+  await send(ctx, built, employer, "Treasury created.");
+  deployment.treasury = treasuryDeployment;
+  saveDeployment(deployment);
+  const scripts = treasury.scripts(treasuryDeployment);
+  console.log(`  address: ${scripts.address}`);
+  console.log(`  pays only into: ${adelantoVestingNote(ctx)}; fee cap ${treasuryDeployment.maxFee} lovelace`);
+  console.log(`  saved to ${DEPLOYMENT_FILE}`);
+}
+
+/** What the treasury's restrictions allow, for display. */
+function adelantoVestingNote(ctx: Context): string {
+  return `streams to Pay Accounts at ${vestingScriptAddress(ctx.env.networkId)}, locked by the employer`;
+}
+
+async function treasuryDeposit(amount: bigint, ada: number) {
+  const ctx = await connect();
+  const deployment = requireDeployment();
+  const { settings } = await client(ctx, deployment);
+  const treasuryDeployment = requireTreasury(deployment);
+  const employer = await ctx.wallet("employer");
+  const { params } = await settings.read();
+  const unit = unitOf(params.streamPolicyId, params.streamAssetName);
+  const deposit = [
+    ...(amount > 0n ? [{ unit, quantity: amount.toString() }] : []),
+    ...(ada > 0 ? [{ unit: "lovelace", quantity: String(Math.round(ada * 1_000_000)) }] : []),
+  ];
+  const treasury = new Treasury({ provider: ctx.provider, network: ctx.network });
+  const built = await treasury.deposit(employer, treasuryDeployment, deposit);
+  await send(ctx, built, employer, `Deposited ${format(amount, unit)} and ${ada} ada into the treasury.`);
+}
+
+async function treasuryStatus() {
+  const ctx = await connect();
+  const deployment = requireDeployment();
+  const { settings } = await client(ctx, deployment);
+  const treasuryDeployment = requireTreasury(deployment);
+  const { params } = await settings.read();
+  const unit = unitOf(params.streamPolicyId, params.streamAssetName);
+  const treasury = new Treasury({ provider: ctx.provider, network: ctx.network });
+  const scripts = treasury.scripts(treasuryDeployment);
+  const state = await treasury.fetch(treasuryDeployment);
+  const config = decodeMemberSettings((await treasury.fetchSettings(treasuryDeployment)).output.plutusData!);
+  console.log(`Treasury (${scripts.address}):`);
+  console.log(`  holds: ${format(state.balance(unit), unit)}, ${state.lovelace} lovelace`);
+  console.log(`  members: ${config.threshold} of [${config.members.join(", ")}]`);
+  console.log(`  pays only into: ${adelantoVestingNote(ctx)}; fee cap ${treasuryDeployment.maxFee} lovelace`);
+}
+
 async function claim(name: string, role: "owner" | "lender") {
   const ctx = await connect();
   const deployment = requireDeployment();
@@ -287,15 +387,29 @@ async function main(): Promise<void> {
       await openAccount(args[0] ?? "worker");
       break;
     case "stream":
-      if (args.length < 2) throw new Error("usage: stream <amount> <minutes> [account]");
-      await stream(BigInt(args[0]!), Number(args[1]), args[2] ?? "worker");
+      if (args.length < 2) throw new Error("usage: stream <amount> <minutes> [account] [--from-treasury]");
+      await (flags.has("--from-treasury") ? streamFromTreasury : stream)(
+        BigInt(args[0]!),
+        Number(args[1]),
+        args[2] ?? "worker",
+      );
+      break;
+    case "treasury-init":
+      await treasuryInit(Number(args[0] ?? 3), Number(args[1] ?? 0));
+      break;
+    case "treasury-deposit":
+      if (args[0] === undefined) throw new Error("usage: treasury-deposit <amount> [ada]");
+      await treasuryDeposit(BigInt(args[0]), Number(args[1] ?? 20));
+      break;
+    case "treasury-status":
+      await treasuryStatus();
       break;
     case "claim":
       await claim(positional[0] ?? "worker", asLender ? "lender" : "owner");
       break;
     default:
       throw new Error(
-        `Unknown command "${command}". Use: status | settings-init | mint-tusd | open-account | stream | claim | quote | advance`,
+        `Unknown command "${command}". Use: status | settings-init | mint-tusd | open-account | stream | claim | quote | advance | treasury-init | treasury-deposit | treasury-status`,
       );
   }
 }
