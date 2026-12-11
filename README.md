@@ -22,7 +22,7 @@ just test       # Aiken tests, off-chain and frontend tests, then the full lifec
 just frontend   # the web app on http://localhost:3000, against preprod
 ```
 
-`just frontend` copies `frontend/.env.example` to `frontend/.env.local` on its first run. It works as is: it talks to preprod through [Koios](https://koios.rest), which needs no key. A `KOIOS_TOKEN` (higher rate limits) or a `BLOCKFROST_PROJECT_ID` can be set there; either stays on the server.
+`just frontend` copies `frontend/.env.example` to `frontend/.env.local` on its first run. The first start installs and compiles the app, which takes a couple of minutes; on a fresh clone `just build` takes about 7 minutes and `just test` about 5. It works as is: it talks to preprod through [Koios](https://koios.rest), which needs no key. A `KOIOS_TOKEN` (higher rate limits) or a `BLOCKFROST_PROJECT_ID` can be set there; either stays on the server.
 
 The command line drives the same protocol (wallets in `off-chain/.env.local`, see `off-chain/.env.example`):
 
