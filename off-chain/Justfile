@@ -67,6 +67,10 @@ quote name="worker": _install
 advance amount name="worker": _install
     npx tsx src/cli.ts advance {{amount}} {{name}}
 
+# Fund an advance requested in the web app, as the lender; the worker then signs in the app.
+offer id app="http://localhost:3000": _install
+    npx tsx src/cli.ts offer {{id}} {{app}}
+
 # Create the employer treasury (spec/treasury.md): a library smart wallet that
 # pays only into streams to Pay Accounts, with the employer as admin and its
 # 1-of-1 member. <max_fee_ada> caps the fee a treasury spend may pay.

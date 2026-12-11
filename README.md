@@ -39,6 +39,7 @@ just -f off-chain/Justfile quote                  # how much the worker can borr
 just -f off-chain/Justfile advance 200            # lender pays 200 now; the account owes 204
 just -f off-chain/Justfile claim                  # repays the lender first, then the worker
 just -f off-chain/Justfile claim worker lender    # the lender can trigger a withdrawal too
+just -f off-chain/Justfile offer <request id>     # as the lender, fund an advance a worker requested in the web app
 just -f off-chain/Justfile status
 
 # Employer treasury (spec/treasury.md): a library smart wallet that pays only into pay streams

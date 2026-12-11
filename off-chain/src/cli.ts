@@ -4,7 +4,7 @@ import { vestedQuantity, vestingScriptAddress } from "@contracts-library/meshjs"
 import { Adelanto, walletKeyHash } from "./adelanto/client.js";
 import type { Params } from "./adelanto/data.js";
 import { quantityOf, unitOf } from "./adelanto/parts.js";
-import { hasPayAccount } from "./adelanto/scripts.js";
+import { type AccountParams, hasPayAccount } from "./adelanto/scripts.js";
 import { AdelantoSettings, launchAdelantoSettings } from "./adelanto/settings.js";
 import { TEST_USD_NAME, testUsdPolicy } from "./adelanto/test-asset.js";
 import { decodeMemberSettings, Treasury, type TreasuryDeployment } from "./adelanto/treasury.js";
@@ -38,6 +38,7 @@ import {
 //   npx tsx src/cli.ts stream <amount> <minutes> [name] [--from-treasury]
 //   npx tsx src/cli.ts quote [name]
 //   npx tsx src/cli.ts advance <amount> [name]
+//   npx tsx src/cli.ts offer <request id> [app url]
 //   npx tsx src/cli.ts claim [name] [lender]
 //   npx tsx src/cli.ts treasury-init [maxFeeAda] [applyDelayMs]
 //   npx tsx src/cli.ts treasury-deposit <amount> [ada]
@@ -174,6 +175,46 @@ async function advance(amount: bigint, name: string) {
   await waitForTx(ctx.provider, built.txHash, await worker.getChangeAddress());
   console.log(`Advanced ${amount} tUSD to "${name}".\n  tx: ${built.txHash}`);
   console.log(`  debt: ${plan.debt} tUSD, repaid from the next claims`);
+}
+
+/**
+ * Fund an advance a worker requested in the web app, as the lender: build the
+ * advance with the lender paying, sign as the lender, and post it to the app,
+ * where the worker reviews it and signs with their wallet.
+ */
+async function offer(id: string, appUrl: string) {
+  const call = async <T>(path: string, init?: RequestInit): Promise<T> => {
+    const response = await fetch(new URL(path, appUrl), {
+      ...init,
+      headers: { "content-type": "application/json" },
+    });
+    if (!response.ok) throw new Error(`${path}: ${response.status} ${await response.text()}`);
+    return (await response.json()) as T;
+  };
+  type Advance = { id: string; accountId: string; principal: string; status: string };
+  type Account = { id: string; params: AccountParams };
+  const { advance: request } = await call<{ advance: Advance }>(`/api/advances/${encodeURIComponent(id)}`);
+  if (request.status !== "requested") throw new Error(`Advance ${id} is ${request.status}, not waiting for a lender`);
+  const { accounts } = await call<{ accounts: Account[] }>("/api/accounts");
+  const params = accounts.find((a) => a.id === request.accountId)?.params;
+  if (params === undefined) throw new Error(`The app does not list the account ${request.accountId}`);
+
+  const ctx = await connect();
+  const { adelanto } = await client(ctx, requireDeployment());
+  const lender = await ctx.wallet("lender");
+  const { built, plan } = await adelanto.advance(lender, params, BigInt(request.principal));
+  await built.sign({ signers: lender });
+  await call(`/api/advances/${encodeURIComponent(id)}`, {
+    method: "POST",
+    body: JSON.stringify({
+      action: "offer",
+      tx: built.toJSON(),
+      lenderAddress: await lender.getChangeAddress(),
+      debt: plan.debt.toString(),
+    }),
+  });
+  console.log(`Offered ${request.principal} tUSD to account ${request.accountId.slice(0, 12)}…, owed ${plan.debt}.`);
+  console.log(`  tx (signed by the lender, waiting for the worker): ${built.txHash}`);
 }
 
 async function openAccount(name: string) {
@@ -382,6 +423,10 @@ async function main(): Promise<void> {
     case "advance":
       if (args[0] === undefined) throw new Error("usage: advance <amount> [account]");
       await advance(BigInt(args[0]), args[1] ?? "worker");
+      break;
+    case "offer":
+      if (args[0] === undefined) throw new Error("usage: offer <request id> [app url]");
+      await offer(args[0], args[1] ?? "http://localhost:3000");
       break;
     case "open-account":
       await openAccount(args[0] ?? "worker");
