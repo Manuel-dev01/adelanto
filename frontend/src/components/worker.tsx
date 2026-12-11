@@ -1,20 +1,46 @@
 "use client";
 
-import type { BuiltTx } from "@meshsdk/core";
 import type { Params } from "adelanto-off-chain";
-import { type FormEvent, useEffect, useState } from "react";
+import { type FormEvent, type ReactNode, useEffect, useState } from "react";
 
-import { advanceAction, getAdvance, listAccounts, listAdvances, registerAccount, requestAdvance } from "@/lib/api";
-import { type AccountView, asParams, type Chain, explorerTx, fetchAccount, fetchParams } from "@/lib/chain";
+import { listAccounts, listAdvances, registerAccount } from "@/lib/api";
+import { type AccountView, type Chain, explorerTx, fetchAccount, fetchParams } from "@/lib/chain";
 import { errorMessage } from "@/lib/errors";
-import { formatAmount, formatBps, formatTime, parseAmount } from "@/lib/format";
-import { useChain, useLoad, useTx } from "@/lib/hooks";
+import { formatAmount, formatBps, shorten } from "@/lib/format";
+import { useChain, useLoad, useNow } from "@/lib/hooks";
 import type { AccountParamsJson, AccountRecord, AdvanceRecord } from "@/lib/types";
 import { type ConnectedWallet, useWallet } from "@/lib/wallet";
 
-import { ClaimPanel } from "./claim";
-import { EarnedTicker, StreamTable } from "./streams";
-import { Badge, Card, ErrorLine, Mono, Notice, Stat, TxLink, TxStatus } from "./ui";
+import { AdvanceCard } from "./advance";
+import { available, runClaim, splitSummary, useClaimPlan, WithdrawDialog } from "./claim";
+import { ConnectCard } from "./connect";
+import {
+  ArrowDown,
+  ArrowDownLeft,
+  CaretDown,
+  CheckCircle,
+  Lightning,
+  PaperPlaneTilt,
+  SlidersHorizontal,
+  WaveSine,
+  X,
+} from "./icons";
+import { type Asset, schedulesOf, shortDate, StreamList } from "./streams";
+import { earnedAt, formatDecimal, formatRate, fractionDone, ratePerSecond, RollingNumber, type Schedule, useTick } from "./ticker";
+import { TxProgress, useTxFlow } from "./tx";
+import {
+  Badge,
+  Banner,
+  CopyButton,
+  ErrorLine,
+  LiveDot,
+  Mono,
+  Notice,
+  PageHead,
+  Progress,
+  Skeleton,
+  TxLink,
+} from "./ui";
 
 export function WorkerView() {
   const { chain, error: chainError } = useChain();
@@ -25,38 +51,77 @@ export function WorkerView() {
 
   const mine = accounts.data ?? [];
   const account = mine.find((a) => a.id === selected) ?? mine[0];
+  const errors = (
+    <>
+      <ErrorLine message={chainError} />
+      <ErrorLine message={params.error && `Could not read the protocol settings: ${params.error}`} />
+      <ErrorLine message={accounts.error} />
+    </>
+  );
 
   return (
     <>
-      <h1>Worker</h1>
-      <p className="lead">
-        Your Pay Account receives your pay streams. Claim what has vested at any time, or ask a lender to advance part of
-        what has not vested yet.
-      </p>
-      <ErrorLine message={chainError} />
-      <ErrorLine message={params.error && `Could not read Settings: ${params.error}`} />
-      {!wallet && <Notice>Connect your wallet to see or open your Pay Account.</Notice>}
-      <ErrorLine message={accounts.error} />
+      {params.data?.paused && (
+        <Banner>New advances are paused. Your pay keeps arriving and withdrawals always work.</Banner>
+      )}
 
-      {wallet && chain && mine.length > 1 && (
-        <div className="field" style={{ marginBottom: "1rem", maxWidth: 420 }}>
-          <label htmlFor="account">Pay Account</label>
-          <select id="account" value={account?.id ?? ""} onChange={(e) => setSelected(e.target.value)}>
-            {mine.map((a) => (
-              <option key={a.id} value={a.id}>
-                {a.label} · {a.id.slice(0, 10)}…
-              </option>
-            ))}
-          </select>
+      {!wallet && (
+        <div className="page">
+          <PageHead eyebrow="Worker" title="Your pay, as you earn it" />
+          {errors}
+          <ConnectCard why="Connect your wallet to see or open your Pay Account." />
         </div>
       )}
 
-      {wallet && chain && account && params.data && (
-        <AccountPanel key={account.id} chain={chain} wallet={wallet} account={account} params={params.data} />
+      {wallet && (!chain || !accounts.data) && (
+        <div className="page">
+          <PageHead eyebrow="Worker" title="Your pay" />
+          {errors}
+          {!chainError && !accounts.error && <Skeleton lines={4} />}
+        </div>
       )}
 
-      {wallet && chain && accounts.data && (
-        <OpenAccount chain={chain} wallet={wallet} first={mine.length === 0} onOpened={accounts.reload} />
+      {wallet && chain && accounts.data && mine.length === 0 && (
+        <div className="page">
+          <PageHead eyebrow="Worker" title="Your pay, as you earn it" />
+          {errors}
+          <OpenAccount chain={chain} wallet={wallet} first onOpened={accounts.reload} />
+        </div>
+      )}
+
+      {wallet && chain && account && (
+        <>
+          <h1 className="sr-only">Your pay</h1>
+          {(chainError || params.error || accounts.error) && <div className="page">{errors}</div>}
+          {params.data ? (
+            <AccountPanel key={account.id} chain={chain} wallet={wallet} account={account} params={params.data} />
+          ) : (
+            <div className="page">{!params.error && <Skeleton lines={4} />}</div>
+          )}
+          <div className="page page-tail">
+            {mine.length > 1 && (
+              <div className="field field-inline">
+                <label htmlFor="account">Pay Account shown</label>
+                <select id="account" value={account.id} onChange={(e) => setSelected(e.target.value)}>
+                  {mine.map((a) => (
+                    <option key={a.id} value={a.id}>
+                      {a.label} · {shorten(a.id, 8, 4)}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+            <details className="card disclosure">
+              <summary>
+                <strong>Open another Pay Account</strong>
+                <CaretDown size={16} aria-hidden="true" className="muted" />
+              </summary>
+              <div className="card-body">
+                <OpenAccount chain={chain} wallet={wallet} first={false} onOpened={accounts.reload} />
+              </div>
+            </details>
+          </div>
+        </>
       )}
     </>
   );
@@ -76,7 +141,7 @@ function OpenAccount({
   const [label, setLabel] = useState("My pay");
   const [unregistered, setUnregistered] = useState<{ params: AccountParamsJson; txHash: string } | null>(null);
   const [registerError, setRegisterError] = useState<string | null>(null);
-  const tx = useTx(onOpened);
+  const flow = useTxFlow(onOpened);
 
   async function register(params: AccountParamsJson, txHash: string) {
     try {
@@ -92,8 +157,9 @@ function OpenAccount({
 
   async function open(event: FormEvent) {
     event.preventDefault();
-    await tx.run("Open Pay Account", async () => {
+    await flow.run("Open Pay Account", async ({ signing }) => {
       const { built, params } = await chain.adelanto.openAccount(wallet.api);
+      signing(built);
       await built.sign();
       await built.submit();
       // The parameters are what employers and lenders need to find the account.
@@ -102,34 +168,66 @@ function OpenAccount({
     });
   }
 
-  return (
-    <Card title={first ? "Open your Pay Account" : "Open another Pay Account"}>
-      {first && (
-        <p className="muted">
-          A Pay Account is a script owned by your key. Employers stream pay to it; claims and advances go through it. It
-          is opened once, which costs a few tADA (the minimum ada of its state output and the deposit that registers
-          its stake credential), and registered here so employers and lenders can find it.
-        </p>
-      )}
-      <form className="row" onSubmit={open}>
-        <div className="field">
-          <label htmlFor="label">Name</label>
-          <input id="label" value={label} maxLength={40} onChange={(e) => setLabel(e.target.value)} />
-        </div>
-        <button className={first ? "button" : "button ghost"} type="submit" disabled={tx.busy || label.trim() === ""}>
-          Open Pay Account
-        </button>
-      </form>
-      <TxStatus state={tx.state} onDismiss={tx.reset} />
+  const form = (
+    <form className="stack" onSubmit={open}>
+      <div className="field">
+        <label htmlFor={first ? "label" : "label-more"}>Name for this account</label>
+        <input
+          id={first ? "label" : "label-more"}
+          value={label}
+          maxLength={40}
+          onChange={(e) => setLabel(e.target.value)}
+        />
+        <span className="hint">Shown to employers and lenders next to the account ID.</span>
+      </div>
+      <button
+        className={first ? "btn btn-primary btn-lg" : "btn btn-ghost"}
+        type="submit"
+        disabled={flow.busy || label.trim() === ""}
+      >
+        Open Pay Account
+      </button>
+      <TxProgress flow={flow} />
       {unregistered && (
         <Notice tone="warn">
-          The account was opened but could not be registered: {registerError}{" "}
-          <button className="link-button" onClick={() => void register(unregistered.params, unregistered.txHash)}>
-            Register again
+          The account was opened but could not be listed here: {registerError}{" "}
+          <button type="button" className="btn-link" onClick={() => void register(unregistered.params, unregistered.txHash)}>
+            List it again
           </button>
         </Notice>
       )}
-    </Card>
+    </form>
+  );
+
+  if (!first) return form;
+  return (
+    <section className="card split-card" aria-labelledby="open-title">
+      <div className="split-main stack">
+        <span className="badge badge-info self-start">One-time setup</span>
+        <h2 id="open-title" className="display-md">
+          Open your Pay Account
+        </h2>
+        <p className="lead">
+          This is where employers stream your pay. You open it once, then share its ID with whoever pays you.
+        </p>
+        {form}
+      </div>
+      <div className="split-side">
+        <span className="side-title">What it costs, once</span>
+        <div className="line">
+          <span>Network fee</span>
+          <span className="muted">shown in your wallet before you sign</span>
+        </div>
+        <div className="line">
+          <span>Account deposit</span>
+          <span className="muted">the network&apos;s stake registration deposit, plus the ada kept with the account</span>
+        </div>
+        <div className="line">
+          <span>Then share</span>
+          <strong>your account ID</strong>
+        </div>
+      </div>
+    </section>
   );
 }
 
@@ -157,356 +255,516 @@ function AccountPanel({
   }, [view.reload]);
 
   const v = view.data;
-  const asset = { policyId: params.streamPolicyId, assetName: params.streamAssetName };
-  const lien = v?.state?.lien ?? null;
+  if (!v) {
+    return (
+      <div className="page">
+        <ErrorLine message={view.error} />
+        {!view.error && (
+          <div className="grid-worker">
+            <div className="card">
+              <div className="card-body">
+                <Skeleton lines={4} />
+              </div>
+            </div>
+            <div className="card">
+              <div className="card-body">
+                <Skeleton lines={3} />
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+    );
+  }
+  return (
+    <AccountLoaded
+      chain={chain}
+      wallet={wallet}
+      account={account}
+      params={params}
+      view={v}
+      error={view.error}
+      loading={view.loading}
+      onReload={reload}
+    />
+  );
+}
+
+function AccountLoaded({
+  chain,
+  wallet,
+  account,
+  params,
+  view,
+  error,
+  loading,
+  onReload,
+}: {
+  chain: Chain;
+  wallet: ConnectedWallet;
+  account: AccountRecord;
+  params: Params;
+  view: AccountView;
+  error: string | null;
+  loading: boolean;
+  onReload: () => void;
+}) {
+  const [sheet, setSheet] = useState(false);
+  const flow = useTxFlow(onReload);
+  const plan = useClaimPlan(chain, view, params);
+  const history = useLoad(() => listAdvances(account.id), [account.id, view]);
+  const asset: Asset = { policyId: params.streamPolicyId, assetName: params.streamAssetName };
+  const schedules = schedulesOf(view.streams, asset);
+  const rate = ratePerSecond(schedules, Date.now());
+  const lien = view.state?.lien ?? null;
+  const amount = available(plan);
+  const cantWithdraw = view.state === null || view.streams.length === 0 || amount === 0n || flow.busy;
+
+  function confirmWithdraw() {
+    if (!plan) return;
+    setSheet(false);
+    void runClaim(flow, chain, wallet, account, params, "owner", splitSummary(plan, "owner"));
+  }
+
+  const original = lien
+    ? (history.data ?? [])
+        .filter((a) => a.status === "completed" && a.offer?.lenderAddress === lien.lenderAddress)
+        .map((a) => BigInt(a.offer!.debt))
+        .find((d) => d >= lien.debt) ?? null
+    : null;
 
   return (
     <>
-      <Card
-        title={
-          <>
-            {account.label}{" "}
-            {v?.state === null ? (
-              <Badge tone="warn">Not on chain yet</Badge>
-            ) : lien ? (
-              <Badge tone="warn">Lien open</Badge>
-            ) : v ? (
-              <Badge tone="good">No lien</Badge>
-            ) : null}
-          </>
+      <Hero
+        label={account.label}
+        accountId={account.id}
+        schedules={schedules}
+        withdraw={
+          <WithdrawBar
+            amount={amount}
+            repay={plan?.repay ?? 0n}
+            mine={plan?.ownerShare ?? 0n}
+            disabled={cantWithdraw}
+            onWithdraw={() => setSheet(true)}
+          />
         }
-        actions={
-          <button className="button small ghost" onClick={view.reload} disabled={view.loading}>
-            {view.loading ? "Loading…" : "Refresh"}
-          </button>
-        }
-      >
-        <dl className="kv">
-          <dt>Account id</dt>
-          <dd>
-            <Mono value={account.id} short={false} />
-          </dd>
-          {v && (
-            <>
-              <dt>State address</dt>
-              <dd>
-                <Mono value={v.stateAddress} />
-              </dd>
-            </>
-          )}
-          {account.openTxHash && (
-            <>
-              <dt>Opened in</dt>
-              <dd>
-                <TxLink url={explorerTx(chain.config, account.openTxHash)} hash={account.openTxHash} />
-              </dd>
-            </>
-          )}
-          {lien && (
-            <>
-              <dt>Debt</dt>
-              <dd>
-                <strong>{formatAmount(lien.debt)} tUSD</strong> to <Mono value={lien.lenderAddress} />, repaid first from
-                every claim
-              </dd>
-            </>
-          )}
-        </dl>
-        <ErrorLine message={view.error} />
-        {v?.state === null && (
+      />
+      <div className="page has-dock">
+        {view.state === null && (
           <Notice tone="warn">
-            The account&apos;s state output is not on chain yet. If you just opened it, wait for the transaction to be
-            included; this page refreshes every 30 seconds.
+            The account&apos;s state is not on chain yet. If you just opened it, wait for the transaction to be included;
+            this page checks again every 30 seconds.
           </Notice>
         )}
-        {v && v.streams.length > 0 && <EarnedTicker chain={chain} streams={v.streams} asset={asset} />}
-      </Card>
-
-      {v && v.state && (
-        <Card title="Claim">
-          <ClaimPanel chain={chain} account={account} view={v} params={params} wallet={wallet} role="owner" onDone={reload} />
-        </Card>
-      )}
-
-      {v && (
-        <Card title="Streams">
-          <StreamTable chain={chain} streams={v.streams} asset={asset} />
-        </Card>
-      )}
-
-      {v && v.state && (
-        <AdvancePanel chain={chain} wallet={wallet} account={account} view={v} params={params} onDone={reload} />
-      )}
+        <ErrorLine message={error} />
+        <div className="grid-worker">
+          <div className="col">
+            {lien && (
+              <LienCard debt={lien.debt} original={original} available={amount} rate={rate} lender={lien.lenderAddress} />
+            )}
+            {view.state && (
+              <AdvanceCard
+                chain={chain}
+                wallet={wallet}
+                account={account}
+                view={view}
+                params={params}
+                rate={rate}
+                onDone={onReload}
+              />
+            )}
+            <section className="card" aria-labelledby="streams-title">
+              <header className="card-head">
+                <h2 id="streams-title">Pay streams</h2>
+                {schedules.some((s) => fractionDone(s, Date.now()) < 1 && Date.now() >= s.start) ? (
+                  <LiveDot>Live</LiveDot>
+                ) : (
+                  <button type="button" className="btn btn-ghost btn-sm" onClick={onReload} disabled={loading}>
+                    {loading ? "Loading…" : "Refresh"}
+                  </button>
+                )}
+              </header>
+              <StreamList
+                chain={chain}
+                streams={view.streams}
+                asset={asset}
+                empty={
+                  <>
+                    <strong>No pay streams yet.</strong>
+                    <span className="muted">Share your Pay Account ID with your employer; their stream shows up here.</span>
+                  </>
+                }
+              />
+              <div className="card-foot">
+                <span>Your Pay Account ID</span>
+                <span className="id-copy">
+                  <span className="mono">{shorten(account.id, 10, 6)}</span>
+                  <CopyButton value={account.id} label="Copy Pay Account ID" />
+                </span>
+              </div>
+            </section>
+          </div>
+          <div className="col">
+            <Activity chain={chain} account={account} view={view} advances={history.data ?? []} wallet={wallet} asset={asset} />
+            <details className="card disclosure">
+              <summary>
+                <span className="row-icon">
+                  <SlidersHorizontal size={18} aria-hidden="true" className="muted" />
+                  <strong>Protocol settings</strong>
+                </span>
+                <CaretDown size={16} aria-hidden="true" className="muted" />
+              </summary>
+              <div className="card-body">
+                <div className="line">
+                  <span>Max advance</span>
+                  <strong>{formatBps(params.maxAdvanceBps)} of unearned pay</strong>
+                </div>
+                <div className="line">
+                  <span>Fee</span>
+                  <strong>{formatBps(params.feeBps)}</strong>
+                </div>
+                <div className="line">
+                  <span>Advances</span>
+                  <strong className={params.paused ? "coral" : "good"}>{params.paused ? "Paused" : "Open"}</strong>
+                </div>
+                <p className="muted small">If advances are paused, withdrawals still work.</p>
+              </div>
+            </details>
+            <details className="card disclosure">
+              <summary>
+                <strong>Account details</strong>
+                <CaretDown size={16} aria-hidden="true" className="muted" />
+              </summary>
+              <div className="card-body stack-sm small">
+                <div className="kv">
+                  <span className="muted">Pay Account ID</span>
+                  <span className="id-copy">
+                    <code className="mono break">{account.id}</code>
+                    <CopyButton value={account.id} label="Copy Pay Account ID" />
+                  </span>
+                </div>
+                <div className="kv">
+                  <span className="muted">State address</span>
+                  <TxLink url={`${chain.config.explorer}/address/${view.stateAddress}`} label={shorten(view.stateAddress, 14, 6)} />
+                </div>
+                {account.openTxHash && (
+                  <div className="kv">
+                    <span className="muted">Opened in</span>
+                    <TxLink url={explorerTx(chain.config, account.openTxHash)} hash={account.openTxHash} />
+                  </div>
+                )}
+                {lien && (
+                  <div className="kv">
+                    <span className="muted">Lender</span>
+                    <Mono value={lien.lenderAddress} />
+                  </div>
+                )}
+              </div>
+            </details>
+          </div>
+        </div>
+      </div>
+      <WithdrawDialog open={sheet} onClose={() => setSheet(false)} plan={plan} onConfirm={confirmWithdraw} />
+      <TxProgress flow={flow} floating />
     </>
   );
 }
 
-function AdvancePanel({
-  chain,
-  wallet,
-  account,
-  view,
-  params,
-  onDone,
+function greeting(now: number): string {
+  const h = new Date(now).getHours();
+  return h < 12 ? "Good morning" : h < 18 ? "Good afternoon" : "Good evening";
+}
+
+function Hero({
+  label,
+  accountId,
+  schedules,
+  withdraw,
 }: {
-  chain: Chain;
-  wallet: ConnectedWallet;
-  account: AccountRecord;
-  view: AccountView;
-  params: Params;
-  onDone: () => void;
+  label: string;
+  accountId: string;
+  schedules: Schedule[];
+  withdraw: ReactNode;
 }) {
-  const quote = useLoad(() => chain.adelanto.quoteAdvance(asParams(account.params)), [account.id, view]);
-  const requests = useLoad(() => listAdvances(account.id), [account.id]);
-  const [principal, setPrincipal] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    const timer = setInterval(requests.reload, 15_000);
-    return () => clearInterval(timer);
-  }, [requests.reload]);
-
-  const lien = view.state?.lien ?? null;
-  const amount = parseAmount(principal);
-  const limit = quote.data?.limit ?? 0n;
-  const debt = amount !== null ? chain.offchain.advanceDebt(amount, params.feeBps) : null;
-  const open = (requests.data ?? []).find((r) => r.status === "requested" || r.status === "offered");
-
-  async function request(event: FormEvent) {
-    event.preventDefault();
-    if (amount === null) return;
-    setBusy(true);
-    setError(null);
-    try {
-      await requestAdvance(account.id, amount);
-      setPrincipal("");
-      requests.reload();
-    } catch (e) {
-      setError(errorMessage(e));
-    } finally {
-      setBusy(false);
-    }
-  }
+  const now = useTick(200);
+  const earned = earnedAt(schedules, now);
+  const total = schedules.reduce((sum, s) => sum + s.total, 0);
+  const rate = ratePerSecond(schedules, now);
+  const active = schedules.filter((s) => now >= s.start && now < s.end).length;
+  const main = formatDecimal(Math.floor(earned * 100) / 100, 2);
+  const sub = String(Math.floor(earned * 10_000) % 100).padStart(2, "0");
+  const start = schedules.length ? Math.min(...schedules.map((s) => s.start)) : 0;
+  const end = schedules.length ? Math.max(...schedules.map((s) => s.end)) : 0;
+  const progress = end > start ? Math.max(0, Math.min(1, (now - start) / (end - start))) : 0;
+  const withTime = end - start < 2 * 86_400_000;
+  const today = new Date(now).toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" });
 
   return (
-    <Card
-      title="Advance"
-      actions={
-        <button className="button small ghost" onClick={() => (quote.reload(), requests.reload())}>
-          Refresh
-        </button>
-      }
-    >
-      <ErrorLine message={quote.error && `Quote: ${quote.error}`} />
-      {quote.data && (
-        <div className="stats">
-          <Stat label="Unvested collateral" value={`${formatAmount(quote.data.collateral)} tUSD`} hint="from streams by other lockers" />
-          <Stat label="You can borrow up to" value={`${formatAmount(quote.data.limit)} tUSD`} hint={`debt ≤ ${formatBps(quote.data.params.maxAdvanceBps)} of collateral`} />
-          <Stat label="Fee" value={formatBps(quote.data.params.feeBps)} hint="added to the debt" />
+    <section className="hero hero-app" aria-labelledby="hero-title">
+      <div className="hero-photo" aria-hidden="true" />
+      <div className="hero-tint" aria-hidden="true" />
+      <div className="hero-shade" aria-hidden="true" />
+      <div className="hero-inner">
+        <div className="hero-top">
+          <span className="stack-xxs">
+            <span className="hero-soft small">
+              {today} · {greeting(now)}
+            </span>
+            <strong id="hero-title" className="hero-name">
+              {label}
+            </strong>
+          </span>
+          <span className="glass-pill">
+            <span className={active ? "live-dot pulse" : "live-dot idle"} aria-hidden="true" />
+            {active ? `${active} stream${active > 1 ? "s" : ""} · Live` : "No stream running"}
+          </span>
         </div>
-      )}
-
-      {params.paused && <Notice tone="warn">New advances are paused in Settings. Claims still work.</Notice>}
-      {lien && (
-        <Notice>
-          You have an open advance ({formatAmount(lien.debt)} tUSD left to repay). One advance at a time: it closes when
-          claims have repaid it.
-        </Notice>
-      )}
-
-      {!lien && !open && !params.paused && (
-        <form className="form" onSubmit={request}>
-          <div className="row">
-            <div className="field">
-              <label htmlFor="principal">Amount to receive now (tUSD)</label>
-              <input id="principal" inputMode="numeric" value={principal} onChange={(e) => setPrincipal(e.target.value)} placeholder={limit > 0n ? `up to ${formatAmount(limit)}` : "0"} />
+        <span className="hero-soft">Earned so far</span>
+        <div
+          className="hero-ticker"
+          role="timer"
+          aria-live="off"
+          aria-label={`About ${formatDecimal(Math.floor(earned), 0)} of ${formatDecimal(total, 0)} tUSD earned`}
+        >
+          <RollingNumber text={main} />
+          <span className="hero-sub" aria-hidden="true">
+            {sub}
+          </span>
+          <span className="hero-unit" aria-hidden="true">
+            tUSD
+          </span>
+        </div>
+        {schedules.length > 0 ? (
+          <>
+            <div className="hero-meta">
+              <span className="rate-pill">+{formatRate(rate)} tUSD / sec</span>
+              <span className="hero-soft">
+                of {formatDecimal(total, 0)} tUSD · {now < end ? `last stream ends ${shortDate(end, withTime)}` : "all streams fully earned"}
+              </span>
             </div>
-            <button className="button" type="submit" disabled={busy || amount === null || amount > limit}>
-              Request advance
-            </button>
-          </div>
-          {amount !== null && debt !== null && (
-            <p className={amount > limit ? "error-text" : "muted"}>
-              {amount > limit
-                ? `Over your limit of ${formatAmount(limit)} tUSD.`
-                : `You receive ${formatAmount(amount)} tUSD now and owe ${formatAmount(debt)} tUSD (fee ${formatAmount(debt - amount)}), repaid from your next claims.`}
-            </p>
-          )}
-          {limit === 0n && quote.data && (
-            <p className="muted small-text">Nothing to borrow against yet: an employer has to stream pay to this account first.</p>
-          )}
-          <ErrorLine message={error} />
-        </form>
-      )}
-
-      <h3>Your requests</h3>
-      <ErrorLine message={requests.error} />
-      {(requests.data ?? []).length === 0 && <p className="muted">No requests yet.</p>}
-      {(requests.data ?? []).map((r) => (
-        <RequestItem
-          key={`${r.id}-${r.status}`}
-          chain={chain}
-          wallet={wallet}
-          account={account}
-          view={view}
-          params={params}
-          request={r}
-          onChange={() => {
-            requests.reload();
-            onDone();
-          }}
-        />
-      ))}
-    </Card>
-  );
-}
-
-/** What an offered transaction really does, read from its outputs (not from the server's record). */
-type OfferTerms = {
-  principalToYou: bigint;
-  debt: bigint | null;
-  lenderAddress: string | null;
-  stateKept: boolean;
-  missing: string[];
-};
-
-function readTerms(chain: Chain, built: BuiltTx, view: AccountView, params: Params): OfferTerms {
-  const unit = chain.offchain.unitOf(params.streamPolicyId, params.streamAssetName);
-  const owner = view.state?.ownerAddress ?? "";
-  let principalToYou = 0n;
-  let debt: bigint | null = null;
-  let lenderAddress: string | null = null;
-  let stateKept = false;
-  for (const output of built.outputs) {
-    if (output.address === owner) principalToYou += output.value[unit] ?? 0n;
-    if (output.address === view.stateAddress && output.datum?.type === "inline") {
-      try {
-        const next = chain.offchain.decodeAccountState(output.datum.data.content, chain.config.networkId);
-        stateKept = next.ownerAddress === owner;
-        debt = next.lien?.debt ?? null;
-        lenderAddress = next.lien?.lenderAddress ?? null;
-      } catch {
-        stateKept = false;
-      }
-    }
-  }
-  return { principalToYou, debt, lenderAddress, stateKept, missing: built.missing.map((k) => k.keyHash) };
-}
-
-function RequestItem({
-  chain,
-  wallet,
-  account,
-  view,
-  params,
-  request,
-  onChange,
-}: {
-  chain: Chain;
-  wallet: ConnectedWallet;
-  account: AccountRecord;
-  view: AccountView;
-  params: Params;
-  request: AdvanceRecord;
-  onChange: () => void;
-}) {
-  const offer = useLoad(
-    request.status === "offered"
-      ? async () => {
-          const { offerTx } = await getAdvance(request.id);
-          if (offerTx === null) throw new Error("The offer has no transaction");
-          const built = await chain.adelanto.builder.restore(offerTx as never);
-          return { built, terms: readTerms(chain, built, view, params) };
-        }
-      : null,
-    [request.id, request.status],
-  );
-  const tx = useTx(onChange);
-  const [error, setError] = useState<string | null>(null);
-  const principal = BigInt(request.principal);
-  const t = offer.data?.terms;
-  const termsOk =
-    t !== undefined && t.stateKept && t.principalToYou >= principal && t.debt !== null && t.missing.every((k) => k === account.params.owner);
-
-  async function accept() {
-    if (!offer.data) return;
-    const { built } = offer.data;
-    await tx.run("Accept advance", async () => {
-      await built.sign({ signers: wallet.api, partial: false });
-      await built.submit();
-      await advanceAction(request.id, { action: "complete", txHash: built.txHash }).catch(() => undefined);
-      return built.txHash;
-    });
-  }
-
-  async function cancel() {
-    setError(null);
-    try {
-      await advanceAction(request.id, { action: "cancel" });
-      onChange();
-    } catch (e) {
-      setError(errorMessage(e));
-    }
-  }
-
-  const tone = { requested: "info", offered: "warn", completed: "good", cancelled: "neutral" } as const;
-  return (
-    <div className="card" style={{ boxShadow: "none" }}>
-      <div className="split">
-        <span>
-          <strong>{formatAmount(principal)} tUSD</strong> <Badge tone={tone[request.status]}>{request.status}</Badge>
-        </span>
-        <span className="muted small-text">{formatTime(request.createdAt)}</span>
+            <div className="day-bars" aria-hidden="true">
+              {Array.from({ length: 30 }, (_, i) => {
+                const f = Math.max(0, Math.min(1, progress * 30 - i));
+                const current = i === Math.min(29, Math.floor(progress * 30)) && progress < 1;
+                return (
+                  <span
+                    key={i}
+                    className={current ? "day day-now" : f > 0 ? "day day-on" : "day"}
+                    style={{ height: `${f > 0 ? 30 + 70 * f : 16}%` }}
+                  />
+                );
+              })}
+            </div>
+            <div className="day-legend">
+              <span>{shortDate(start, withTime)}</span>
+              <span className="accent-text">▲ Now</span>
+              <span>{shortDate(end, withTime)}</span>
+            </div>
+          </>
+        ) : (
+          <p className="hero-soft">
+            No pay streams yet. Share your Pay Account ID{" "}
+            <span className="mono">{shorten(accountId, 8, 4)}</span> with your employer to get started.
+          </p>
+        )}
+        {withdraw}
       </div>
-      {request.status === "requested" && (
-        <p className="muted small-text">
-          Waiting for a lender to fund it.{" "}
-          <button className="link-button" onClick={cancel}>
-            Cancel request
-          </button>
-        </p>
-      )}
-      {request.status === "offered" && (
-        <>
-          <ErrorLine message={offer.error && `Could not read the offer: ${offer.error}`} />
-          {t && (
-            <dl className="kv">
-              <dt>You receive</dt>
-              <dd>{formatAmount(t.principalToYou)} tUSD</dd>
-              <dt>Debt recorded</dt>
-              <dd>{t.debt === null ? "none (invalid offer)" : `${formatAmount(t.debt)} tUSD`}</dd>
-              <dt>Lender</dt>
-              <dd>{t.lenderAddress ? <Mono value={t.lenderAddress} /> : "unknown"}</dd>
-              <dt>Transaction</dt>
-              <dd>
-                <Mono value={offer.data!.built.txHash} />
-              </dd>
-            </dl>
-          )}
-          {t && !termsOk && (
-            <Notice tone="bad">
-              This transaction does not match your request (it pays you less than {formatAmount(principal)} tUSD, records
-              no lien, or needs other signatures). Do not sign it.
-            </Notice>
-          )}
-          <div className="row">
-            <button className="button" onClick={accept} disabled={!termsOk || tx.busy}>
-              Sign and submit
-            </button>
-            <button className="button ghost" onClick={cancel} disabled={tx.busy}>
-              Decline
-            </button>
-          </div>
-        </>
-      )}
-      {request.status === "completed" && request.txHash && (
-        <p className="small-text">
-          Advanced in <TxLink url={explorerTx(chain.config, request.txHash)} hash={request.txHash} />
-        </p>
-      )}
-      <TxStatus state={tx.state} onDismiss={tx.reset} />
-      <ErrorLine message={error} />
+    </section>
+  );
+}
+
+function WithdrawBar({
+  amount,
+  repay,
+  mine,
+  disabled,
+  onWithdraw,
+}: {
+  amount: bigint;
+  repay: bigint;
+  mine: bigint;
+  disabled: boolean;
+  onWithdraw: () => void;
+}) {
+  return (
+    <div className="withdraw-dock">
+      <span className="stack-xxs grow">
+        <span className="dock-label">Available to withdraw</span>
+        <strong className="dock-amount num">{formatAmount(amount)} tUSD</strong>
+        {repay > 0n && (
+          <span className="dock-split">
+            On withdraw: {formatAmount(repay)} to lender, {formatAmount(mine)} to you
+          </span>
+        )}
+      </span>
+      <button type="button" className="btn btn-sky btn-lg" onClick={onWithdraw} disabled={disabled}>
+        <ArrowDown size={18} aria-hidden="true" /> Withdraw
+      </button>
     </div>
   );
+}
+
+function LienCard({
+  debt,
+  original,
+  available,
+  rate,
+  lender,
+}: {
+  debt: bigint;
+  original: bigint | null;
+  available: bigint;
+  rate: number;
+  lender: string;
+}) {
+  const now = useNow(1000);
+  const repaid = original !== null ? original - debt : null;
+  const remaining = Number(debt - (available < debt ? available : debt));
+  const eta = remaining === 0 ? null : rate > 0 ? now + (remaining / rate) * 1000 : null;
+  const line =
+    remaining === 0
+      ? "What you have earned already covers it: your next withdrawal clears it."
+      : eta !== null
+        ? `At your current pay rate, enough is earned to clear it around ${shortDate(eta, eta - now < 2 * 86_400_000)}, as you withdraw. Nothing else for you to do.`
+        : "It is repaid from your withdrawals as your streams pay out.";
+  return (
+    <section className="card" aria-labelledby="lien-title">
+      <div className="card-body stack-sm">
+        <div className="row-between">
+          <strong id="lien-title">Advance · repaying</strong>
+          <Badge tone="bad">Automatic</Badge>
+        </div>
+        <span className="muted small">Owed to lender</span>
+        <div className="row-baseline">
+          <span className="figure-lg num coral">{formatAmount(debt)} tUSD</span>
+          {original !== null && <span className="muted">left of {formatAmount(original)}</span>}
+        </div>
+        {original !== null && repaid !== null && (
+          <Progress tone="coral" value={original > 0n ? Number((repaid * 10_000n) / original) / 100 : 0} label="Share of the advance repaid" />
+        )}
+        <span className="muted small">{line}</span>
+        <span className="muted small">
+          Lender <Mono value={lender} />
+        </span>
+      </div>
+    </section>
+  );
+}
+
+type ActivityItem = {
+  key: string;
+  at: number;
+  label: string;
+  icon: ReactNode;
+  tone: "info" | "good" | "bad" | "muted";
+  amount?: string;
+  link?: { url: string; label: string };
+};
+
+function Activity({
+  chain,
+  account,
+  view,
+  advances,
+  wallet,
+  asset,
+}: {
+  chain: Chain;
+  account: AccountRecord;
+  view: AccountView;
+  advances: AdvanceRecord[];
+  wallet: ConnectedWallet;
+  asset: Asset;
+}) {
+  const now = useNow(30_000);
+  const items: ActivityItem[] = [];
+  items.push({
+    key: "open",
+    at: account.createdAt,
+    label: "Pay Account opened",
+    icon: <CheckCircle size={19} />,
+    tone: "good",
+    link: account.openTxHash ? { url: explorerTx(chain.config, account.openTxHash), label: "Explorer" } : undefined,
+  });
+  for (const s of view.streams) {
+    const total = s.datum.vesting.find((a) => a.policyId === asset.policyId && a.assetName === asset.assetName)?.total ?? 0n;
+    items.push({
+      key: `stream-${s.utxo.input.txHash}-${s.utxo.input.outputIndex}`,
+      at: s.datum.startTime,
+      label: "Pay stream started",
+      icon: <WaveSine size={19} />,
+      tone: "info",
+      amount: `${formatAmount(total)} tUSD`,
+      link: { url: explorerTx(chain.config, s.utxo.input.txHash), label: "Latest tx" },
+    });
+  }
+  for (const a of advances) {
+    items.push({
+      key: `req-${a.id}`,
+      at: a.createdAt,
+      label: "Advance requested",
+      icon: <PaperPlaneTilt size={19} />,
+      tone: "muted",
+      amount: `${formatAmount(BigInt(a.principal))} tUSD`,
+    });
+    if (a.status === "completed") {
+      items.push({
+        key: `adv-${a.id}`,
+        at: a.updatedAt,
+        label: "Advance received",
+        icon: <Lightning size={19} />,
+        tone: "good",
+        amount: `+${formatAmount(BigInt(a.principal))} tUSD`,
+        link: a.txHash ? { url: explorerTx(chain.config, a.txHash), label: "Explorer" } : undefined,
+      });
+    }
+    if (a.status === "cancelled") {
+      items.push({ key: `cancel-${a.id}`, at: a.updatedAt, label: "Request closed", icon: <X size={19} />, tone: "muted" });
+    }
+  }
+  items.sort((a, b) => b.at - a.at);
+
+  return (
+    <section className="card" aria-labelledby="activity-title">
+      <header className="card-head">
+        <h2 id="activity-title">Activity</h2>
+        <span className="muted small">{items.length}</span>
+      </header>
+      <ul className="item-list">
+        {items.map((item) => (
+          <li key={item.key} className="item item-compact">
+            <span className={`tile tile-${item.tone}`} aria-hidden="true">
+              {item.icon}
+            </span>
+            <div className="item-main">
+              <div className="item-row">
+                <span className="strong-500">{item.label}</span>
+                {item.amount && <strong className={item.tone === "good" ? "num good" : "num"}>{item.amount}</strong>}
+              </div>
+              <div className="item-row small muted">
+                <span>{relative(item.at, now)}</span>
+                {item.link && <TxLink url={item.link.url} label={item.link.label} />}
+              </div>
+            </div>
+          </li>
+        ))}
+      </ul>
+      <div className="card-foot small muted">
+        <span>
+          <ArrowDownLeft size={14} aria-hidden="true" /> Withdrawals are not listed here. They go to your wallet:{" "}
+          <TxLink url={`${chain.config.explorer}/address/${wallet.address}`} label="see them on the explorer" />
+        </span>
+      </div>
+    </section>
+  );
+}
+
+function relative(at: number, now: number): string {
+  const d = (now - at) / 1000;
+  if (d < -60) return `in ${Math.round(-d / 60) < 60 ? `${Math.round(-d / 60)} min` : shortDate(at, true)}`;
+  if (d < 60) return "just now";
+  if (d < 3600) return `${Math.floor(d / 60)} min ago`;
+  if (d < 86_400) return `${Math.floor(d / 3600)} h ago`;
+  if (d < 7 * 86_400) return `${Math.floor(d / 86_400)} days ago`;
+  return shortDate(at);
 }

@@ -1,0 +1,29 @@
+// Phosphor icons, imported one module each so only these are bundled.
+
+export { ArrowDownIcon as ArrowDown } from "@phosphor-icons/react/dist/csr/ArrowDown";
+export { ArrowDownLeftIcon as ArrowDownLeft } from "@phosphor-icons/react/dist/csr/ArrowDownLeft";
+export { ArrowLeftIcon as ArrowLeft } from "@phosphor-icons/react/dist/csr/ArrowLeft";
+export { ArrowRightIcon as ArrowRight } from "@phosphor-icons/react/dist/csr/ArrowRight";
+export { ArrowUpRightIcon as ArrowUpRight } from "@phosphor-icons/react/dist/csr/ArrowUpRight";
+export { ArrowsClockwiseIcon as ArrowsClockwise } from "@phosphor-icons/react/dist/csr/ArrowsClockwise";
+export { BuildingsIcon as Buildings } from "@phosphor-icons/react/dist/csr/Buildings";
+export { CaretDownIcon as CaretDown } from "@phosphor-icons/react/dist/csr/CaretDown";
+export { CheckIcon as Check } from "@phosphor-icons/react/dist/csr/Check";
+export { CheckCircleIcon as CheckCircle } from "@phosphor-icons/react/dist/csr/CheckCircle";
+export { CopyIcon as Copy } from "@phosphor-icons/react/dist/csr/Copy";
+export { DotsThreeIcon as DotsThree } from "@phosphor-icons/react/dist/csr/DotsThree";
+export { HandCoinsIcon as HandCoins } from "@phosphor-icons/react/dist/csr/HandCoins";
+export { InfoIcon as Info } from "@phosphor-icons/react/dist/csr/Info";
+export { LightningIcon as Lightning } from "@phosphor-icons/react/dist/csr/Lightning";
+export { MoonIcon as Moon } from "@phosphor-icons/react/dist/csr/Moon";
+export { PaperPlaneTiltIcon as PaperPlaneTilt } from "@phosphor-icons/react/dist/csr/PaperPlaneTilt";
+export { PauseIcon as Pause } from "@phosphor-icons/react/dist/csr/Pause";
+export { ShieldCheckIcon as ShieldCheck } from "@phosphor-icons/react/dist/csr/ShieldCheck";
+export { SignOutIcon as SignOut } from "@phosphor-icons/react/dist/csr/SignOut";
+export { SlidersHorizontalIcon as SlidersHorizontal } from "@phosphor-icons/react/dist/csr/SlidersHorizontal";
+export { SunIcon as Sun } from "@phosphor-icons/react/dist/csr/Sun";
+export { UserCircleIcon as UserCircle } from "@phosphor-icons/react/dist/csr/UserCircle";
+export { VaultIcon as Vault } from "@phosphor-icons/react/dist/csr/Vault";
+export { WarningIcon as Warning } from "@phosphor-icons/react/dist/csr/Warning";
+export { WaveSineIcon as WaveSine } from "@phosphor-icons/react/dist/csr/WaveSine";
+export { XIcon as X } from "@phosphor-icons/react/dist/csr/X";

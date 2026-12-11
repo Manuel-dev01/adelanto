@@ -6,18 +6,19 @@ import { type FormEvent, useEffect, useMemo, useState } from "react";
 import { listAccounts, listTreasuries, registerTreasury } from "@/lib/api";
 import { asParams, type Chain, fetchParams } from "@/lib/chain";
 import { formatAda, formatAmount, formatTime, parseAmount, shorten } from "@/lib/format";
-import { useChain, useLoad, useTx } from "@/lib/hooks";
+import { useChain, useLoad } from "@/lib/hooks";
 import type { TreasuryDeploymentJson, TreasuryRecord } from "@/lib/types";
 import { type ConnectedWallet, useWallet } from "@/lib/wallet";
 
-import { Badge, Card, ErrorLine, Mono, Notice, Stat, TxStatus } from "./ui";
+import { ConnectCard } from "./connect";
+import { RatePreview, type Unit, UNITS } from "./employer";
+import { CheckCircle, ShieldCheck as ShieldIcon } from "./icons";
+import { TxProgress, useTxFlow } from "./tx";
+import { Badge, Card, ErrorLine, Notice, PageHead, Skeleton, Stat, Steps, TxLink } from "./ui";
 
 // The employer treasury (spec/treasury.md): payroll funds in a library smart
 // wallet whose rules let money leave only into pay streams locked by the
 // employer. Create one, deposit into it, and fund streams from it.
-
-const UNITS = { minutes: 60_000, hours: 3_600_000, days: 86_400_000 } as const;
-type Unit = keyof typeof UNITS;
 
 /** After a stream ends, how long before the employer may recover what is unclaimed. */
 const RECOVERY_DELAY_MS = 24 * 3_600_000;
@@ -49,26 +50,23 @@ export function TreasuryView() {
   const selected = list.find((t) => t.id === selectedId) ?? list[0] ?? null;
 
   return (
-    <>
-      <h1>Treasury</h1>
-      <p className="lead">
-        Keep payroll in a treasury that can only pay into pay streams. Money leaves it only as a stream to a
-        worker&apos;s Pay Account, locked by you, so you can always recover what goes unclaimed. Anyone can deposit.
-      </p>
+    <div className="page">
+      <PageHead
+        eyebrow="Employer"
+        title="Treasury"
+        lead="Keep payroll in a treasury that can only pay into pay streams. Money leaves it only as a stream to a worker's Pay Account, locked by you, so you can always recover what goes unclaimed. Anyone can deposit."
+      />
       <ErrorLine message={chainError} />
 
-      {!wallet && (
-        <Card>
-          <Notice>Connect your wallet to see or create your treasury.</Notice>
-        </Card>
-      )}
+      {!wallet && <ConnectCard why="Connect your wallet to see or create your treasury." />}
 
       {wallet && (
         <>
           <ErrorLine message={treasuries.error} />
+          {!treasuries.data && !treasuries.error && <Skeleton lines={4} />}
           {list.length > 1 && (
-            <div className="field">
-              <label htmlFor="treasury">Treasury</label>
+            <div className="field field-inline">
+              <label htmlFor="treasury">Treasury shown</label>
               <select id="treasury" value={selected?.id ?? ""} onChange={(e) => setSelectedId(e.target.value)}>
                 {list.map((t) => (
                   <option key={t.id} value={t.id}>
@@ -84,7 +82,7 @@ export function TreasuryView() {
           {selected && chain && <TreasuryPanel key={selected.id} chain={chain} wallet={wallet} record={selected} />}
         </>
       )}
-    </>
+    </div>
   );
 }
 
@@ -116,8 +114,8 @@ function CreateTreasury({ chain, wallet, onCreated }: { chain: Chain; wallet: Co
   const [pending, setPending] = useState<Pending | null>(null);
   const [label, setLabel] = useState("Payroll treasury");
   const [maxFee, setMaxFee] = useState("3");
-  const launch = useTx();
-  const create = useTx(onCreated);
+  const launch = useTxFlow();
+  const create = useTxFlow(onCreated);
 
   useEffect(() => setPending(loadPending(wallet.keyHash)), [wallet.keyHash]);
 
@@ -126,8 +124,9 @@ function CreateTreasury({ chain, wallet, onCreated }: { chain: Chain; wallet: Co
   const launched = pending !== null && (launch.state.phase === "idle" || launch.state.phase === "confirmed");
 
   async function launchMembers() {
-    await launch.run("Set up the treasury's members", async () => {
+    await launch.run("Set up the treasury's members", async ({ signing }) => {
       const { built, settings } = await chain.treasury.launchSettings(wallet.api, { applyDelay: 0 });
+      signing(built);
       await built.sign();
       await built.submit();
       const next = { settings, txHash: built.txHash };
@@ -140,10 +139,11 @@ function CreateTreasury({ chain, wallet, onCreated }: { chain: Chain; wallet: Co
   async function createWallet(event: FormEvent) {
     event.preventDefault();
     if (!pending || !feeOk) return;
-    await create.run("Create the treasury", async () => {
+    await create.run("Create the treasury", async ({ signing }) => {
       const { built, deployment } = await chain.treasury.create(wallet.api, pending.settings, {
         maxFee: Math.round(feeAda * 1_000_000),
       });
+      signing(built);
       await built.sign();
       await built.submit();
       await registerTreasury({ deployment, label, createTxHash: built.txHash });
@@ -153,53 +153,85 @@ function CreateTreasury({ chain, wallet, onCreated }: { chain: Chain; wallet: Co
   }
 
   return (
-    <Card title="Create a treasury">
-      <p className="muted">
-        Two transactions, each signed in your wallet. You become the treasury&apos;s admin and its only member (1 of 1).
-      </p>
-      <ol className="steps">
-        <li>
-          <strong>Set up members.</strong> A small Settings record that lists who may spend from the treasury.{" "}
+    <section className="card split-card" aria-labelledby="create-title">
+      <div className="split-main stack">
+        <span className="badge badge-info self-start">One-time setup</span>
+        <h2 id="create-title" className="display-md">
+          Create a treasury
+        </h2>
+        <p className="lead">
+          Two transactions, each signed in your wallet. You become the treasury&apos;s admin and its only member (1 of 1).
+        </p>
+        <Steps
+          items={[
+            {
+              label: "Set up members",
+              state: pending ? "done" : "current",
+              status: pending ? "done" : "first",
+            },
+            {
+              label: "Create the treasury",
+              state: create.state.phase === "confirmed" ? "done" : pending ? "current" : "todo",
+              status: pending && create.state.phase !== "confirmed" ? (launched ? "your turn" : "waiting") : undefined,
+            },
+          ]}
+        />
+        <div className="stack-sm">
+          <h3>1 · Set up members</h3>
+          <p className="muted">A small Settings record that lists who may spend from the treasury.</p>
           {pending ? (
             <Badge tone="good">Done</Badge>
           ) : (
-            <button className="button small" onClick={launchMembers} disabled={launch.busy}>
+            <button type="button" className="btn btn-primary self-start" onClick={launchMembers} disabled={launch.busy}>
               Set up members
             </button>
           )}
-          <TxStatus state={launch.state} onDismiss={launch.reset} />
-        </li>
-        <li>
-          <strong>Create the treasury.</strong> The wallet itself, with its spending rules.
-          <form className="form" onSubmit={createWallet}>
-            <div className="row">
-              <div className="field">
-                <label htmlFor="treasury-label">Name</label>
-                <input id="treasury-label" value={label} maxLength={40} onChange={(e) => setLabel(e.target.value)} />
-              </div>
-              <div className="field">
-                <label htmlFor="treasury-fee">Fee cap (tADA)</label>
-                <input
-                  id="treasury-fee"
-                  inputMode="decimal"
-                  value={maxFee}
-                  onChange={(e) => setMaxFee(e.target.value)}
-                  style={{ width: 90 }}
-                />
-              </div>
-              <button className="button" type="submit" disabled={!launched || !feeOk || create.busy}>
-                Create treasury
-              </button>
+          <TxProgress flow={launch} />
+        </div>
+        <form className="stack-sm" onSubmit={createWallet}>
+          <h3>2 · Create the treasury</h3>
+          <p className="muted">The wallet itself, with its spending rules.</p>
+          <div className="field-grid">
+            <div className="field">
+              <label htmlFor="treasury-label">Name</label>
+              <input id="treasury-label" value={label} maxLength={40} onChange={(e) => setLabel(e.target.value)} />
             </div>
-            {!feeOk && <p className="error-text">Enter a fee cap from 0.5 to 10 tADA.</p>}
-            {pending && !launched && (
-              <p className="muted small-text">Waiting for the members&apos; record to be confirmed…</p>
-            )}
-          </form>
-          <TxStatus state={create.state} onDismiss={create.reset} />
-        </li>
-      </ol>
-    </Card>
+            <div className="field">
+              <label htmlFor="treasury-fee">Fee cap (tADA)</label>
+              <input id="treasury-fee" inputMode="decimal" value={maxFee} onChange={(e) => setMaxFee(e.target.value)} />
+            </div>
+          </div>
+          {!feeOk && <p className="error-text">Enter a fee cap from 0.5 to 10 tADA.</p>}
+          {pending && !launched && <p className="muted small">Waiting for the members&apos; record to be confirmed…</p>}
+          <button className="btn btn-primary self-start" type="submit" disabled={!launched || !feeOk || create.busy}>
+            Create treasury
+          </button>
+          <TxProgress flow={create} />
+        </form>
+      </div>
+      <div className="split-side">
+        <span className="side-title">What this treasury can do</span>
+        <TreasuryRules />
+      </div>
+    </section>
+  );
+}
+
+function TreasuryRules() {
+  return (
+    <ul className="rules">
+      <li>
+        <ShieldIcon size={18} aria-hidden="true" /> Pay only into pay streams to a Pay Account, with you as the
+        stream&apos;s locker.
+      </li>
+      <li>
+        <ShieldIcon size={18} aria-hidden="true" /> Pay its own transaction fee, up to the fee cap. Nothing is taken from
+        the member who signs.
+      </li>
+      <li>
+        <CheckCircle size={18} aria-hidden="true" /> Take deposits from anyone.
+      </li>
+    </ul>
   );
 }
 
@@ -221,55 +253,49 @@ function TreasuryPanel({ chain, wallet, record }: { chain: Chain; wallet: Connec
 
   return (
     <>
-      <Card
-        title={record.label}
-        actions={
-          <button className="button small ghost" onClick={holdings.reload} disabled={holdings.loading}>
+      <section className="card" aria-labelledby="treasury-name">
+        <header className="card-head">
+          <h2 id="treasury-name">{record.label}</h2>
+          <button type="button" className="btn btn-ghost btn-sm" onClick={holdings.reload} disabled={holdings.loading}>
             {holdings.loading ? "Loading…" : "Refresh"}
           </button>
-        }
-      >
-        {notFound ? (
-          <Notice tone="warn">
-            The treasury is not on chain yet. If you just created it, wait for the next block and refresh.
-          </Notice>
-        ) : (
-          <ErrorLine message={holdings.error ?? (params.error && `Could not read Settings: ${params.error}`)} />
-        )}
-        <div className="stats">
-          <Stat label="tUSD" value={h ? formatAmount(h.tusd) : "…"} hint="Payroll, paid out as streams" />
-          <Stat label="tADA" value={h ? formatAda(h.lovelace) : "…"} hint="Stream deposits and fees" />
-          <Stat
-            label="Members"
-            value={h ? `${h.threshold} of ${h.members.length}` : "…"}
-            hint={isMember ? "You are a member" : h ? "You are not a member" : undefined}
-          />
-          <Stat label="Fee cap" value={`${formatAda(BigInt(record.deployment.maxFee))} tADA`} hint="Per transaction" />
-        </div>
-        <h3>What this treasury can do</h3>
-        <ul className="rules">
-          <li>Pay only into pay streams to a Pay Account, with you as the stream&apos;s locker.</li>
-          <li>Pay its own transaction fee, up to the fee cap. Nothing is taken from the member who signs.</li>
-          <li>Take deposits from anyone.</li>
-        </ul>
-        <p className="muted small-text">
-          Address{" "}
-          <a href={`${chain.config.explorer}/address/${record.address}`} target="_blank" rel="noreferrer">
-            <Mono value={record.address} />
-          </a>
-          {record.createTxHash && (
-            <>
-              {" "}· created in{" "}
-              <a href={`${chain.config.explorer}/transaction/${record.createTxHash}`} target="_blank" rel="noreferrer">
-                <Mono value={record.createTxHash} />
-              </a>
-            </>
+        </header>
+        <div className="card-body stack">
+          {notFound ? (
+            <Notice tone="warn">
+              The treasury is not on chain yet. If you just created it, wait for the next block and refresh.
+            </Notice>
+          ) : (
+            <ErrorLine message={holdings.error ?? (params.error && `Could not read the protocol settings: ${params.error}`)} />
           )}
-        </p>
-      </Card>
+          <div className="stat-grid">
+            <Stat label="tUSD" value={h ? formatAmount(h.tusd) : "…"} hint="Payroll, paid out as streams" />
+            <Stat label="tADA" value={h ? formatAda(h.lovelace) : "…"} hint="Stream deposits and fees" />
+            <Stat
+              label="Members"
+              value={h ? `${h.threshold} of ${h.members.length}` : "…"}
+              hint={isMember ? "You are a member" : h ? "You are not a member" : undefined}
+            />
+            <Stat label="Fee cap" value={`${formatAda(BigInt(record.deployment.maxFee))} tADA`} hint="Per transaction" />
+          </div>
+          <details className="disclosure-inline">
+            <summary>What this treasury can do, and where it is</summary>
+            <TreasuryRules />
+            <p className="muted small">
+              Address <TxLink url={`${chain.config.explorer}/address/${record.address}`} label={shorten(record.address, 14, 6)} />
+              {record.createTxHash && (
+                <>
+                  {" "}
+                  · created in <TxLink url={`${chain.config.explorer}/transaction/${record.createTxHash}`} hash={record.createTxHash} />
+                </>
+              )}
+            </p>
+          </details>
+        </div>
+      </section>
 
       {!notFound && unit && params.data && (
-        <>
+        <div className="grid-employer">
           <Deposit chain={chain} wallet={wallet} record={record} unit={unit} onDone={refresh} />
           <FundStream
             chain={chain}
@@ -281,7 +307,7 @@ function TreasuryPanel({ chain, wallet, record }: { chain: Chain; wallet: Connec
             assetName={params.data.streamAssetName}
             onDone={refresh}
           />
-        </>
+        </div>
       )}
     </>
   );
@@ -303,7 +329,7 @@ function Deposit({
   const { balance } = useWallet();
   const [tusd, setTusd] = useState("1000");
   const [ada, setAda] = useState("20");
-  const tx = useTx(onDone);
+  const flow = useTxFlow(onDone);
 
   const amount = tusd.trim() === "" || tusd.trim() === "0" ? 0n : parseAmount(tusd);
   const adaNumber = ada.trim() === "" ? 0 : Number(ada);
@@ -321,8 +347,9 @@ function Deposit({
     const what = [amount! > 0n && `${formatAmount(amount!)} tUSD`, lovelace! > 0n && `${formatAda(lovelace!)} tADA`]
       .filter(Boolean)
       .join(" and ");
-    await tx.run(`Deposit ${what}`, async () => {
+    await flow.run(`Deposit ${what}`, async ({ signing }) => {
       const built = await chain.treasury.deposit(wallet.api, record.deployment, assets);
+      signing(built);
       await built.sign();
       await built.submit();
       return built.txHash;
@@ -331,25 +358,16 @@ function Deposit({
 
   return (
     <Card title="Deposit">
-      <form className="form" onSubmit={submit}>
-        <div className="row">
+      <form className="stack" onSubmit={submit}>
+        <div className="field-grid">
           <div className="field">
             <label htmlFor="deposit-tusd">tUSD</label>
             <input id="deposit-tusd" inputMode="numeric" value={tusd} onChange={(e) => setTusd(e.target.value)} />
           </div>
           <div className="field">
             <label htmlFor="deposit-ada">tADA</label>
-            <input
-              id="deposit-ada"
-              inputMode="decimal"
-              value={ada}
-              onChange={(e) => setAda(e.target.value)}
-              style={{ width: 90 }}
-            />
+            <input id="deposit-ada" inputMode="decimal" value={ada} onChange={(e) => setAda(e.target.value)} />
           </div>
-          <button className="button" type="submit" disabled={!valid || tx.busy}>
-            Deposit
-          </button>
         </div>
         {!valid && <p className="error-text">Enter a whole tUSD amount, a tADA amount, or both.</p>}
         {short && (
@@ -357,11 +375,14 @@ function Deposit({
             Your wallet holds {formatAmount(balance!.tusd)} tUSD. tUSD is a test token minted by the protocol admin.
           </Notice>
         )}
-        <p className="muted small-text">
+        <p className="muted small">
           Each stream takes {formatAda(STREAM_LOVELACE)} tADA as its deposit, plus the fee, from the treasury&apos;s tADA.
         </p>
+        <button className="btn btn-primary" type="submit" disabled={!valid || flow.busy}>
+          Deposit
+        </button>
+        <TxProgress flow={flow} />
       </form>
-      <TxStatus state={tx.state} onDismiss={tx.reset} />
     </Card>
   );
 }
@@ -390,7 +411,7 @@ function FundStream({
   const [amount, setAmount] = useState("500");
   const [duration, setDuration] = useState("60");
   const [unit, setUnit] = useState<Unit>("minutes");
-  const tx = useTx(onDone);
+  const flow = useTxFlow(onDone);
 
   const total = parseAmount(amount);
   const length = Number(duration);
@@ -404,7 +425,7 @@ function FundStream({
   async function submit(event: FormEvent) {
     event.preventDefault();
     if (!selected || total === null || !durationOk) return;
-    await tx.run(`Stream ${formatAmount(total)} tUSD from the treasury to ${selected.label}`, async () => {
+    await flow.run(`Stream ${formatAmount(total)} tUSD from the treasury to ${selected.label}`, async ({ signing }) => {
       const account = chain.adelanto.account(asParams(selected.params));
       const start = await chain.adelanto.now();
       const end = start + Math.round(length * UNITS[unit]);
@@ -417,6 +438,7 @@ function FundStream({
         endTime: end,
         recoveryTime: end + RECOVERY_DELAY_MS,
       });
+      signing(built);
       await built.sign();
       await built.submit();
       return built.txHash;
@@ -428,9 +450,9 @@ function FundStream({
       {holdings && !isMember && (
         <Notice tone="warn">Only a member of this treasury can fund streams from it, and your wallet is not one.</Notice>
       )}
-      <form className="form" onSubmit={submit}>
+      <form className="stack" onSubmit={submit}>
         <div className="field">
-          <label htmlFor="fund-account">Pay Account</label>
+          <label htmlFor="fund-account">Worker&apos;s Pay Account</label>
           <select id="fund-account" value={accountId} onChange={(e) => setAccountId(e.target.value)} required>
             <option value="">{accounts.data?.length === 0 ? "No registered accounts yet" : "Choose an account…"}</option>
             {(accounts.data ?? []).map((a) => (
@@ -441,42 +463,27 @@ function FundStream({
           </select>
           <ErrorLine message={accounts.error} />
         </div>
-        <div className="row">
+        <div className="field-grid">
           <div className="field">
             <label htmlFor="fund-amount">Amount (tUSD)</label>
             <input id="fund-amount" inputMode="numeric" value={amount} onChange={(e) => setAmount(e.target.value)} />
           </div>
           <div className="field">
             <label htmlFor="fund-duration">Duration</label>
-            <input
-              id="fund-duration"
-              inputMode="decimal"
-              value={duration}
-              onChange={(e) => setDuration(e.target.value)}
-              style={{ width: 90 }}
-            />
+            <div className="input-pair">
+              <input id="fund-duration" inputMode="decimal" value={duration} onChange={(e) => setDuration(e.target.value)} />
+              <select aria-label="Duration unit" value={unit} onChange={(e) => setUnit(e.target.value as Unit)}>
+                <option value="minutes">minutes</option>
+                <option value="hours">hours</option>
+                <option value="days">days</option>
+              </select>
+            </div>
           </div>
-          <div className="field">
-            <label htmlFor="fund-unit">&nbsp;</label>
-            <select id="fund-unit" value={unit} onChange={(e) => setUnit(e.target.value as Unit)}>
-              <option value="minutes">minutes</option>
-              <option value="hours">hours</option>
-              <option value="days">days</option>
-            </select>
-          </div>
-          <button
-            className="button"
-            type="submit"
-            disabled={!isMember || !selected || total === null || !durationOk || shortTusd || tx.busy}
-          >
-            Fund stream
-          </button>
         </div>
         {total === null && <p className="error-text">Enter a whole, positive amount.</p>}
         {!durationOk && <p className="error-text">Enter a positive duration of at most five years.</p>}
-        {shortTusd && (
-          <Notice tone="warn">The treasury holds {formatAmount(holdings!.tusd)} tUSD. Deposit more first.</Notice>
-        )}
+        <RatePreview total={total} ms={durationOk ? length * UNITS[unit] : null} />
+        {shortTusd && <Notice tone="warn">The treasury holds {formatAmount(holdings!.tusd)} tUSD. Deposit more first.</Notice>}
         {shortAda && (
           <Notice tone="warn">
             The treasury holds {formatAda(holdings!.lovelace)} tADA; a stream needs about {formatAda(adaNeeded)} (its
@@ -484,15 +491,22 @@ function FundStream({
           </Notice>
         )}
         {durationOk && (
-          <p className="muted small-text">
+          <p className="muted small">
             Ends about {formatTime(Date.now() + length * UNITS[unit])}. The treasury pays the stream, its{" "}
             {formatAda(STREAM_LOVELACE)} tADA deposit and the fee; your wallet only signs and backs the transaction with
             collateral (a UTxO of at least 5 tADA). Funded streams appear with your others on the{" "}
             <Link href="/employer">Employer</Link> page.
           </p>
         )}
+        <button
+          className="btn btn-primary"
+          type="submit"
+          disabled={!isMember || !selected || total === null || !durationOk || shortTusd || flow.busy}
+        >
+          Fund stream
+        </button>
+        <TxProgress flow={flow} />
       </form>
-      <TxStatus state={tx.state} onDismiss={tx.reset} />
     </Card>
   );
 }

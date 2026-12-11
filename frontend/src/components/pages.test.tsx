@@ -1,17 +1,28 @@
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import type { ClaimPlan } from "adelanto-off-chain";
+import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import type { TxState } from "@/lib/hooks";
 import { WalletProvider } from "@/lib/wallet";
 
-import { Header } from "./header";
+import { WithdrawDialog } from "./claim";
+import { ConnectCard } from "./connect";
+import { EmployerView } from "./employer";
+import { BottomNav, Header } from "./header";
 import { Home } from "./home";
+import { LenderView } from "./lender";
+import { ThemeToggle } from "./theme";
+import { earnedAt, formatRate, ratePerSecond, RollingNumber } from "./ticker";
 import { TreasuryView } from "./treasury";
+import { nextStep, type TxFlow, TxProgress } from "./tx";
+import { Dialog, Segments, Steps } from "./ui";
 import { WorkerView } from "./worker";
 
 // Smoke renders, offline and without a wallet: every request fails, as it
 // would with no server, and the pages must still render and say why.
 
-vi.mock("next/navigation", () => ({ usePathname: () => "/" }));
+vi.mock("next/navigation", () => ({ usePathname: () => "/worker" }));
 
 beforeEach(() => {
   vi.stubGlobal(
@@ -25,49 +36,191 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  delete document.documentElement.dataset.theme;
 });
 
+const withWallet = (node: ReactNode) => render(<WalletProvider>{node}</WalletProvider>);
+
 describe("landing page", () => {
-  it("explains the flow and links to the three views", async () => {
+  it("has the headline, links into the app and says why the terms are missing", async () => {
     render(<Home />);
-    expect(screen.getByRole("heading", { level: 1 }).textContent).toMatch(/Get paid as you work/);
-    expect(screen.getByRole("link", { name: /Employer/ }).getAttribute("href")).toBe("/employer");
-    expect(screen.getByRole("link", { name: /Worker/ }).getAttribute("href")).toBe("/worker");
-    expect(screen.getByRole("link", { name: /Lender/ }).getAttribute("href")).toBe("/lender");
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Your pay is moving.");
+    for (const link of screen.getAllByRole("link", { name: /Open your Pay Account/ })) {
+      expect(link.getAttribute("href")).toBe("/worker");
+    }
+    expect(screen.getByRole("link", { name: /Start a pay stream/ }).getAttribute("href")).toBe("/employer");
+    expect(screen.getByRole("link", { name: /Browse requests/ }).getAttribute("href")).toBe("/lender");
+    expect(screen.getByRole("timer").getAttribute("aria-label")).toMatch(/^Example stream/);
     expect(await screen.findByText(/Could not load the configuration/)).toBeTruthy();
   });
 });
 
 describe("header", () => {
-  it("offers to connect a wallet", () => {
-    render(
-      <WalletProvider>
+  it("offers to connect a wallet and links every role", () => {
+    withWallet(
+      <>
         <Header />
-      </WalletProvider>,
+        <BottomNav />
+      </>,
     );
     expect(screen.getByRole("button", { name: "Connect wallet" })).toBeTruthy();
+    for (const name of ["Worker", "Employer", "Lender", "Treasury"]) {
+      expect(screen.getAllByRole("link", { name }).length).toBe(2);
+    }
+    const current = screen.getAllByRole("link", { name: "Worker" });
+    expect(current.every((l) => l.getAttribute("aria-current") === "page")).toBe(true);
+  });
+
+  it("opens the wallet menu, which says when no wallet is installed", () => {
+    withWallet(<Header />);
+    fireEvent.click(screen.getByRole("button", { name: "Connect wallet" }));
+    expect(screen.getByText(/No Cardano wallet found/)).toBeTruthy();
   });
 });
 
-describe("worker view", () => {
-  it("asks for a wallet", () => {
-    render(
-      <WalletProvider>
-        <WorkerView />
-      </WalletProvider>,
-    );
+describe("theme toggle", () => {
+  it("switches between light and dark", () => {
+    render(<ThemeToggle />);
+    fireEvent.click(screen.getByRole("button", { name: "Switch to dark theme" }));
+    expect(document.documentElement.dataset.theme).toBe("dark");
+    fireEvent.click(screen.getByRole("button", { name: "Switch to light theme" }));
+    expect(document.documentElement.dataset.theme).toBe("light");
+  });
+});
+
+describe("app pages without a wallet", () => {
+  it("worker asks for a wallet", () => {
+    withWallet(<WorkerView />);
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Your pay, as you earn it");
     expect(screen.getByText(/Connect your wallet to see or open your Pay Account/)).toBeTruthy();
   });
-});
 
-describe("treasury view", () => {
-  it("asks for a wallet", () => {
-    render(
-      <WalletProvider>
-        <TreasuryView />
-      </WalletProvider>,
-    );
+  it("employer asks for a wallet", () => {
+    withWallet(<EmployerView />);
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Pay your team");
+    expect(screen.getByText(/Connect your wallet to start pay streams/)).toBeTruthy();
+  });
+
+  it("lender asks for a wallet", () => {
+    withWallet(<LenderView />);
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Advances backed by real pay");
+    expect(screen.getByText(/Connect your wallet to fund requests/)).toBeTruthy();
+  });
+
+  it("treasury asks for a wallet", () => {
+    withWallet(<TreasuryView />);
     expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Treasury");
     expect(screen.getByText(/Connect your wallet to see or create your treasury/)).toBeTruthy();
+  });
+
+  it("the connect card says when no wallet is installed", () => {
+    withWallet(<ConnectCard why="Connect to test." />);
+    expect(screen.getByRole("heading", { name: "Connect your wallet" })).toBeTruthy();
+    expect(screen.getByText(/No Cardano wallet found in this browser/)).toBeTruthy();
+  });
+});
+
+function fakeFlow(state: TxState, extra: Partial<TxFlow> = {}): TxFlow {
+  return {
+    state,
+    step: "building",
+    fee: null,
+    summary: null,
+    busy: state.phase === "working",
+    reset: vi.fn(),
+    retry: vi.fn(),
+    run: vi.fn(),
+    fail: vi.fn(),
+    ...extra,
+  } as TxFlow;
+}
+
+describe("transaction progress", () => {
+  const url = "https://preprod.cardanoscan.io/transaction/abcdef0123456789";
+
+  it("shows nothing when idle", () => {
+    const { container } = render(<TxProgress flow={fakeFlow({ phase: "idle" })} />);
+    expect(container.textContent).toBe("");
+  });
+
+  it("shows preparing, then the wallet step with the fee", () => {
+    render(<TxProgress flow={fakeFlow({ phase: "working", label: "Withdraw" })} />);
+    expect(screen.getByText("Preparing the transaction")).toBeTruthy();
+    cleanup();
+    render(<TxProgress flow={fakeFlow({ phase: "working", label: "Withdraw" }, { step: "wallet", fee: 190_000n })} />);
+    expect(screen.getByText("Approve in your wallet")).toBeTruthy();
+    expect(screen.getByText(/Network fee: 0.19 tADA/)).toBeTruthy();
+  });
+
+  it("links the explorer once submitted and confirmed", () => {
+    render(<TxProgress flow={fakeFlow({ phase: "submitted", label: "Withdraw", txHash: "abcdef0123456789", url })} />);
+    expect(screen.getByText("Submitted")).toBeTruthy();
+    expect(screen.getByRole("link").getAttribute("href")).toBe(url);
+    cleanup();
+    render(<TxProgress flow={fakeFlow({ phase: "confirmed", label: "Withdraw", txHash: "abcdef0123456789", url })} />);
+    expect(screen.getByText("Confirmed")).toBeTruthy();
+  });
+
+  it("explains a failure and offers to try again", () => {
+    const flow = fakeFlow({ phase: "error", label: "Withdraw", message: "Wallet error 2: user declined to sign" });
+    render(<TxProgress flow={flow} />);
+    expect(screen.getByText("Transaction failed")).toBeTruthy();
+    expect(screen.getByText(/You declined in your wallet/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(flow.retry).toHaveBeenCalled();
+  });
+
+  it("picks a next step from the error", () => {
+    expect(nextStep("UTxO Balance Insufficient").faucet).toBe(true);
+    expect(nextStep("Failed to fetch").text).toMatch(/provider/);
+    expect(nextStep("Something else").text).toMatch(/Nothing was sent/);
+  });
+});
+
+describe("pieces", () => {
+  it("dialog closes on Escape", () => {
+    const onClose = vi.fn();
+    render(
+      <Dialog open onClose={onClose} title="Withdraw">
+        <button type="button">Inside</button>
+      </Dialog>,
+    );
+    expect(screen.getByRole("dialog", { name: "Withdraw" })).toBeTruthy();
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(onClose).toHaveBeenCalled();
+  });
+
+  it("withdraw dialog shows the lender's share first", () => {
+    const plan = { claimed: 400n, repay: 306n, ownerShare: 94n, next: { lien: null } } as unknown as ClaimPlan;
+    render(<WithdrawDialog open onClose={() => undefined} plan={plan} onConfirm={() => undefined} />);
+    expect(screen.getByText("306 tUSD")).toBeTruthy();
+    expect(screen.getByRole("button", { name: /you get 94 tUSD/ })).toBeTruthy();
+  });
+
+  it("steps and segments render their state", () => {
+    render(
+      <>
+        <Steps
+          items={[
+            { label: "Requested", state: "done", status: "done" },
+            { label: "Lender signs", state: "current", status: "waiting" },
+          ]}
+        />
+        <Segments total={3} done={1} label="Step 2 of 3" />
+      </>,
+    );
+    expect(screen.getByText("Lender signs").closest("li")?.getAttribute("aria-current")).toBe("step");
+    expect(screen.getByRole("img", { name: "Step 2 of 3" })).toBeTruthy();
+  });
+
+  it("the ticker computes linear earnings and renders rolling digits", () => {
+    const s = [{ total: 1000, start: 0, end: 1_000_000 }];
+    expect(earnedAt(s, 500_000)).toBe(500);
+    expect(earnedAt(s, 2_000_000)).toBe(1000);
+    expect(ratePerSecond(s, 1)).toBe(1);
+    expect(ratePerSecond(s, 2_000_000)).toBe(0);
+    expect(formatRate(0.000386)).toBe("0.0003860");
+    const { container } = render(<RollingNumber text="12.5" />);
+    expect(container.querySelectorAll(".roll-digit").length).toBe(3);
   });
 });

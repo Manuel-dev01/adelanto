@@ -6,13 +6,15 @@ import { useEffect, useMemo, useState } from "react";
 import { advanceAction, listAccounts, listAdvances } from "@/lib/api";
 import { type AccountView, asParams, type Chain, explorerTx, fetchAllStreams, fetchParams } from "@/lib/chain";
 import { errorMessage } from "@/lib/errors";
-import { formatAmount, formatBps, formatTime, percentOf } from "@/lib/format";
+import { formatAmount, formatBps, formatTime, percentOf, shorten } from "@/lib/format";
 import { useChain, useLoad } from "@/lib/hooks";
 import type { AccountRecord, AdvanceRecord } from "@/lib/types";
 import { type ConnectedWallet, useWallet } from "@/lib/wallet";
 
-import { ClaimPanel } from "./claim";
-import { Badge, Card, ErrorLine, Mono, Notice, Progress, Stat, TxLink } from "./ui";
+import { LenderClaim } from "./claim";
+import { ConnectCard } from "./connect";
+import { CaretDown } from "./icons";
+import { Badge, Banner, ErrorLine, Line, Mono, Notice, PageHead, Progress, Skeleton, Stat, TxLink } from "./ui";
 
 /** Every registered account as the chain has it now, reading the vesting address once. */
 async function fetchViews(chain: Chain, accounts: AccountRecord[]): Promise<Map<string, AccountView>> {
@@ -77,107 +79,160 @@ export function LenderView() {
     void refreshBalance();
   };
 
+  const myDone = wallet ? done.filter((a) => a.offer?.lenderAddress === wallet.address) : [];
+  const funded = myDone.reduce((sum, a) => sum + BigInt(a.principal), 0n);
+  const fees = myDone.reduce((sum, a) => sum + (a.offer ? BigInt(a.offer.debt) - BigInt(a.principal) : 0n), 0n);
+  const owed = wallet
+    ? liens.filter(({ view }) => view.state?.lien?.lenderKey === wallet.keyHash).reduce((sum, { view }) => sum + view.state!.lien!.debt, 0n)
+    : 0n;
+
   return (
     <>
-      <h1>Lender</h1>
-      <p className="lead">
-        Fund a worker&apos;s request against pay that has not vested yet. The account takes a lien for the principal plus
-        the fee, and every claim repays you first. You can trigger a claim yourself while you are owed money.
-      </p>
-      <ErrorLine message={chainError} />
-      <ErrorLine message={params.error && `Could not read Settings: ${params.error}`} />
-      {!wallet && <Notice>Connect your wallet to fund requests or claim repayments.</Notice>}
-      {params.data && (
-        <div className="stats">
-          <Stat label="Max advance" value={formatBps(params.data.maxAdvanceBps)} hint="of unvested pay" />
-          <Stat label="Fee" value={formatBps(params.data.feeBps)} hint="your return per advance" />
-          {wallet && balance && <Stat label="Your tUSD" value={formatAmount(balance.tusd)} />}
-          <Stat label="Advances" value={params.data.paused ? <Badge tone="warn">Paused</Badge> : <Badge tone="good">Open</Badge>} />
+      {params.data?.paused && <Banner>New advances are paused. Open advances keep being repaid from withdrawals.</Banner>}
+      <div className="page">
+        <PageHead
+          eyebrow="Lending"
+          title="Advances backed by real pay"
+          lead="Fund a worker's request against pay that has not been earned yet. The account records what is owed to you, and every withdrawal repays you first. While you are owed money you can trigger a withdrawal yourself."
+        />
+        <ErrorLine message={chainError} />
+        <ErrorLine message={params.error && `Could not read the protocol settings: ${params.error}`} />
+        {!wallet && <ConnectCard why="Connect your wallet to fund requests or collect repayments." />}
+
+        <div className="stat-grid">
+          {wallet && (
+            <>
+              <Stat label="Available to lend" value={balance ? `${formatAmount(balance.tusd)} tUSD` : "…"} hint="tUSD in this wallet" />
+              <Stat label="Owed to you" value={views.data ? `${formatAmount(owed)} tUSD` : "…"} hint="on chain, across your advances" />
+              <Stat label="Funded by you" value={`${formatAmount(funded)} tUSD`} hint={`${myDone.length} advance${myDone.length === 1 ? "" : "s"} through this app`} />
+              <Stat label="Fees on those" value={`${formatAmount(fees)} tUSD`} hint="included in what you are owed" />
+            </>
+          )}
+          {params.data && (
+            <Stat
+              label="Terms"
+              value={`${formatBps(params.data.maxAdvanceBps)} · ${formatBps(params.data.feeBps)}`}
+              hint={
+                <>
+                  max advance · fee ·{" "}
+                  {params.data.paused ? <Badge tone="warn">Paused</Badge> : <Badge tone="good">Open</Badge>}
+                </>
+              }
+            />
+          )}
         </div>
-      )}
 
-      <Card
-        title="Open requests"
-        actions={
-          <button className="button small ghost" onClick={reloadAll} disabled={advances.loading}>
-            {advances.loading ? "Loading…" : "Refresh"}
-          </button>
-        }
-      >
-        <ErrorLine message={advances.error} />
-        {open.length === 0 && <p className="muted">No open requests.</p>}
-        {chain &&
-          params.data &&
-          open.map((r) => (
-            <RequestRow
-              key={r.id}
-              chain={chain}
-              wallet={wallet}
-              params={params.data!}
-              request={r}
-              account={byId.get(r.accountId)}
-              tusd={balance?.tusd ?? null}
-              onChange={reloadAll}
-            />
-          ))}
-      </Card>
-
-      {offered.length > 0 && (
-        <Card title="Waiting for the worker's signature">
-          {offered.map((r) => (
-            <OfferedRow key={r.id} chain={chain} wallet={wallet} request={r} account={byId.get(r.accountId)} onChange={reloadAll} />
-          ))}
-        </Card>
-      )}
-
-      <Card title="Active liens">
-        <ErrorLine message={views.error} />
-        {views.loading && !views.data && <p className="muted">Reading accounts from the chain…</p>}
-        {views.data && liens.length === 0 && <p className="muted">No account has an open lien.</p>}
-        {chain &&
-          params.data &&
-          liens.map(({ account, view }) => (
-            <LienRow
-              key={account.id}
-              chain={chain}
-              wallet={wallet}
-              params={params.data!}
-              account={account}
-              view={view}
-              advance={done.find((a) => a.accountId === account.id && a.offer?.lenderAddress === view.state?.lien?.lenderAddress)}
-              onChange={reloadAll}
-            />
-          ))}
-      </Card>
-
-      {done.length > 0 && chain && (
-        <Card title="Completed advances">
-          <div className="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>Account</th>
-                  <th className="num">Principal</th>
-                  <th className="num">Debt</th>
-                  <th>Date</th>
-                  <th>Transaction</th>
-                </tr>
-              </thead>
-              <tbody>
-                {done.map((a) => (
-                  <tr key={a.id}>
-                    <td>{byId.get(a.accountId)?.label ?? <Mono value={a.accountId} />}</td>
-                    <td className="num">{formatAmount(BigInt(a.principal))}</td>
-                    <td className="num">{a.offer ? formatAmount(BigInt(a.offer.debt)) : "–"}</td>
-                    <td className="small-text">{formatTime(a.updatedAt)}</td>
-                    <td>{a.txHash && <TxLink url={explorerTx(chain.config, a.txHash)} hash={a.txHash} />}</td>
-                  </tr>
+        <div className="grid-employer">
+          <section className="card" aria-labelledby="open-requests">
+            <header className="card-head">
+              <h2 id="open-requests">Open requests</h2>
+              <span className="row-icon">
+                <span className="muted small">{open.length}</span>
+                <button type="button" className="btn btn-ghost btn-sm" onClick={reloadAll} disabled={advances.loading}>
+                  {advances.loading ? "Loading…" : "Refresh"}
+                </button>
+              </span>
+            </header>
+            <ErrorLine message={advances.error} />
+            {advances.data && open.length === 0 && (
+              <div className="empty">
+                <strong>No open requests</strong>
+                <span className="muted">When a worker asks for an advance, it shows up here.</span>
+              </div>
+            )}
+            {!advances.data && !advances.error && (
+              <div className="card-body">
+                <Skeleton lines={3} />
+              </div>
+            )}
+            {chain &&
+              params.data &&
+              open.map((r) => (
+                <RequestRow
+                  key={r.id}
+                  chain={chain}
+                  wallet={wallet}
+                  params={params.data!}
+                  request={r}
+                  account={byId.get(r.accountId)}
+                  tusd={balance?.tusd ?? null}
+                  onChange={reloadAll}
+                />
+              ))}
+            {offered.length > 0 && (
+              <div className="subsection">
+                <h3>Funded, waiting for the worker to approve</h3>
+                {offered.map((r) => (
+                  <OfferedRow key={r.id} wallet={wallet} request={r} account={byId.get(r.accountId)} onChange={reloadAll} />
                 ))}
-              </tbody>
-            </table>
-          </div>
-        </Card>
-      )}
+              </div>
+            )}
+          </section>
+
+          <section className="card" aria-labelledby="active-advances">
+            <header className="card-head">
+              <h2 id="active-advances">Active advances</h2>
+              <span className="muted small">{liens.length}</span>
+            </header>
+            <ErrorLine message={views.error} />
+            {views.loading && !views.data && (
+              <div className="card-body">
+                <Skeleton lines={3} />
+              </div>
+            )}
+            {views.data && liens.length === 0 && (
+              <div className="empty">
+                <strong>Nothing active yet</strong>
+                <span className="muted">Advances you fund show their repayment here.</span>
+              </div>
+            )}
+            {chain &&
+              params.data &&
+              liens.map(({ account, view }) => (
+                <LienRow
+                  key={account.id}
+                  chain={chain}
+                  wallet={wallet}
+                  params={params.data!}
+                  account={account}
+                  view={view}
+                  advance={done.find(
+                    (a) => a.accountId === account.id && a.offer?.lenderAddress === view.state?.lien?.lenderAddress,
+                  )}
+                  onChange={reloadAll}
+                />
+              ))}
+          </section>
+        </div>
+
+        {done.length > 0 && chain && (
+          <details className="card disclosure">
+            <summary>
+              <strong>Completed advances ({done.length})</strong>
+              <CaretDown size={16} aria-hidden="true" className="muted" />
+            </summary>
+            <ul className="item-list">
+              {done.map((a) => (
+                <li key={a.id} className="item item-compact">
+                  <div className="item-main">
+                    <div className="item-row">
+                      <strong>{byId.get(a.accountId)?.label ?? <Mono value={a.accountId} />}</strong>
+                      <span className="num">
+                        {formatAmount(BigInt(a.principal))} tUSD
+                        {a.offer && <span className="muted"> → owed {formatAmount(BigInt(a.offer.debt))}</span>}
+                      </span>
+                    </div>
+                    <div className="item-row small muted">
+                      <span>{formatTime(a.updatedAt)}</span>
+                      {a.txHash && <TxLink url={explorerTx(chain.config, a.txHash)} hash={a.txHash} />}
+                    </div>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </details>
+        )}
+      </div>
     </>
   );
 }
@@ -200,21 +255,25 @@ function RequestRow({
   onChange: () => void;
 }) {
   const quote = useLoad(account ? () => chain.adelanto.quoteAdvance(asParams(account.params)) : null, [account?.id]);
-  const [busy, setBusy] = useState(false);
+  const [stage, setStage] = useState<"idle" | "building" | "wallet" | "saving">("idle");
   const [error, setError] = useState<string | null>(null);
   const principal = BigInt(request.principal);
   const debt = chain.offchain.advanceDebt(principal, params.feeBps);
   const overLimit = quote.data !== null && principal > quote.data.limit;
   const ownRequest = wallet !== null && account?.params.owner === wallet.keyHash;
+  const insufficient = tusd !== null && tusd < principal;
+  const busy = stage !== "idle";
 
   async function fund() {
     if (!wallet || !account) return;
-    setBusy(true);
+    setStage("building");
     setError(null);
     try {
       // Build with the lender as payer and sign as the lender; the worker signs next.
       const { built, plan } = await chain.adelanto.advance(wallet.api, asParams(account.params), principal);
+      setStage("wallet");
       await built.sign({ signers: wallet.api });
+      setStage("saving");
       await advanceAction(request.id, {
         action: "offer",
         tx: built.toJSON(),
@@ -225,62 +284,73 @@ function RequestRow({
     } catch (e) {
       setError(errorMessage(e));
     } finally {
-      setBusy(false);
+      setStage("idle");
     }
   }
 
+  const label =
+    stage === "building"
+      ? "Preparing the transaction…"
+      : stage === "wallet"
+        ? "Approve in your wallet…"
+        : stage === "saving"
+          ? "Sending the offer…"
+          : `Fund and sign · ${formatAmount(principal)} tUSD`;
+
   return (
-    <div className="card" style={{ boxShadow: "none" }}>
-      <div className="split">
-        <span>
-          <strong>{account?.label ?? "Unknown account"}</strong> asks for <strong>{formatAmount(principal)} tUSD</strong>
+    <div className="request">
+      <div className="row-between">
+        <span className="stack-xxs">
+          <strong className="title-sm">{account?.label ?? "Unknown account"}</strong>
+          <span className="mono small muted">
+            {shorten(request.accountId, 8, 4)} · {formatTime(request.createdAt)}
+          </span>
         </span>
-        <span className="muted small-text">{formatTime(request.createdAt)}</span>
+        <strong className="figure-md num">{formatAmount(principal)} tUSD</strong>
       </div>
-      <dl className="kv">
-        <dt>Account</dt>
-        <dd>
-          <Mono value={request.accountId} />
-        </dd>
-        <dt>Debt if funded</dt>
-        <dd>
-          {formatAmount(debt)} tUSD (fee {formatAmount(debt - principal)})
-        </dd>
-        <dt>Collateral now</dt>
-        <dd>
-          {quote.data
-            ? `${formatAmount(quote.data.collateral)} tUSD unvested; limit ${formatAmount(quote.data.limit)} tUSD`
-            : quote.error ?? "reading…"}
-        </dd>
-      </dl>
+      <div className="receipt receipt-flat">
+        <Line label="Backed by unearned pay">
+          <strong className="num">
+            {quote.data ? `${formatAmount(quote.data.collateral)} tUSD` : (quote.error ?? "reading…")}
+          </strong>
+        </Line>
+        <Line label="Account limit now">
+          <strong className="num">{quote.data ? `${formatAmount(quote.data.limit)} tUSD` : "…"}</strong>
+        </Line>
+        <Line label="Fee to you">
+          <strong className="num good">+{formatAmount(debt - principal)} tUSD</strong>
+        </Line>
+        <Line label="Repaid from">
+          <strong>the worker&apos;s next withdrawals</strong>
+        </Line>
+      </div>
       {overLimit && (
         <Notice tone="warn">The request is above the account&apos;s current limit; the transaction would be refused.</Notice>
       )}
-      {tusd !== null && tusd < principal && (
-        <Notice tone="warn">Your wallet holds {formatAmount(tusd)} tUSD, less than the principal.</Notice>
-      )}
+      {insufficient && <Notice tone="warn">Not enough tUSD in your wallet to fund this request ({formatAmount(tusd!)} tUSD).</Notice>}
       {ownRequest && <Notice tone="warn">This is your own account: a lender must use another wallet.</Notice>}
-      <div className="row">
-        <button className="button" onClick={fund} disabled={!wallet || !account || busy || overLimit || ownRequest || params.paused}>
-          {busy ? "Building and signing…" : "Fund and sign"}
-        </button>
-        <span className="muted small-text">
-          You sign first; the transaction is stored here until the worker signs and submits it.
-        </span>
-      </div>
+      <button
+        type="button"
+        className="btn btn-primary btn-lg btn-block"
+        onClick={fund}
+        disabled={!wallet || !account || busy || overLimit || ownRequest || params.paused}
+      >
+        {label}
+      </button>
+      <span className="muted small">
+        You sign first; the transaction is kept here until the worker approves and submits it. Funds only move then.
+      </span>
       <ErrorLine message={error} />
     </div>
   );
 }
 
 function OfferedRow({
-  chain,
   wallet,
   request,
   account,
   onChange,
 }: {
-  chain: Chain | null;
   wallet: ConnectedWallet | null;
   request: AdvanceRecord;
   account: AccountRecord | undefined;
@@ -300,19 +370,27 @@ function OfferedRow({
   }
 
   return (
-    <div className="split" style={{ padding: "0.4rem 0", borderBottom: "1px solid var(--border)" }}>
-      <span>
-        {account?.label ?? <Mono value={request.accountId} />}: {formatAmount(BigInt(request.principal))} tUSD
-        {mine && <Badge tone="info">your offer</Badge>}
-      </span>
-      <span className="small-text">
-        {request.offer && chain && <Mono value={request.offer.txHash} />}{" "}
-        {mine && (
-          <button className="link-button" onClick={withdraw}>
+    <div className={mine ? "offered offered-mine" : "offered"}>
+      <div className="row-between">
+        <span>
+          <strong>{account?.label ?? <Mono value={request.accountId} />}</strong> ·{" "}
+          <span className="num">{formatAmount(BigInt(request.principal))} tUSD</span>
+        </span>
+        {mine && <Badge tone="info">Your offer</Badge>}
+      </div>
+      {mine && (
+        <span className="small">
+          You signed first. Funds move as soon as the worker approves.{" "}
+          <button type="button" className="btn-link" onClick={withdraw}>
             Withdraw offer
           </button>
-        )}
-      </span>
+        </span>
+      )}
+      {request.offer && (
+        <span className="small muted">
+          Transaction <Mono value={request.offer.txHash} />
+        </span>
+      )}
       <ErrorLine message={error} />
     </div>
   );
@@ -341,22 +419,31 @@ function LienRow({
   const isLender = wallet !== null && wallet.keyHash === lien.lenderKey;
 
   return (
-    <div className="card" style={{ boxShadow: "none" }}>
-      <div className="split">
+    <div className="request">
+      <div className="row-between">
         <strong>{account.label}</strong>
         {isLender ? <Badge tone="info">You are the lender</Badge> : <Mono value={lien.lenderAddress} />}
       </div>
-      <div className="stats">
-        <Stat label="Debt left" value={`${formatAmount(lien.debt)} tUSD`} />
-        {original !== null && <Stat label="Original debt" value={`${formatAmount(original)} tUSD`} />}
-        {repaid !== null && <Stat label="Repaid" value={`${formatAmount(repaid)} tUSD`} />}
-      </div>
-      {original !== null && repaid !== null && <Progress value={percentOf(repaid, original)} label="Repaid" />}
-      {original === null && <p className="muted small-text">Opened outside this app: the original debt is not known here.</p>}
-      {isLender && wallet ? (
-        <ClaimPanel chain={chain} account={account} view={view} params={params} wallet={wallet} role="lender" onDone={onChange} />
+      {original !== null && repaid !== null ? (
+        <>
+          <div className="row-between">
+            <span className="muted">Repaid</span>
+            <span className="num">
+              {formatAmount(repaid)} <span className="muted">of {formatAmount(original)} tUSD</span>
+            </span>
+          </div>
+          <Progress tone="coral" value={percentOf(repaid, original)} label={`${account.label}: share repaid`} />
+        </>
       ) : (
-        <p className="muted small-text">Only the worker or this lien&apos;s lender can trigger a claim.</p>
+        <p className="muted small">Opened outside this app: the original debt is not known here.</p>
+      )}
+      <Line label="Still owed">
+        <strong className="num coral">{formatAmount(lien.debt)} tUSD</strong>
+      </Line>
+      {isLender && wallet ? (
+        <LenderClaim chain={chain} account={account} view={view} params={params} wallet={wallet} onDone={onChange} />
+      ) : (
+        <p className="muted small">Only the worker or this advance&apos;s lender can trigger a withdrawal.</p>
       )}
     </div>
   );

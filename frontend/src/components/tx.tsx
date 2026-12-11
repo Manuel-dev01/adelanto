@@ -1,0 +1,202 @@
+"use client";
+
+import { useCallback, useEffect, useRef, useState } from "react";
+
+import { formatAda, shorten } from "@/lib/format";
+import { type TxState, useTx } from "@/lib/hooks";
+
+import { ArrowUpRight, Check, DotsThree, Warning, X } from "./icons";
+
+// Transaction progress, the same everywhere: preparing, approve in the
+// wallet, submitted, confirmed (with an explorer link), or failed with the
+// reason and what to do next. `useTxFlow` wraps the app's `useTx` and adds
+// the step between building and signing, which the action reports.
+
+export type TxStep = "building" | "wallet";
+
+/** What an action passes to `signing` when the wallet is about to be asked. */
+type Signing = (built?: { fee: bigint }) => void;
+
+export type TxAction = (ctx: { signing: Signing }) => Promise<string>;
+
+export type TxFlow = ReturnType<typeof useTxFlow>;
+
+export function useTxFlow(onConfirmed?: () => void) {
+  const tx = useTx(onConfirmed);
+  const [step, setStep] = useState<TxStep>("building");
+  const [fee, setFee] = useState<bigint | null>(null);
+  const [summary, setSummary] = useState<string | null>(null);
+  const last = useRef<{ label: string; action: TxAction; summary?: string } | null>(null);
+  const { run: runTx } = tx;
+
+  const run = useCallback(
+    async (label: string, action: TxAction, detail?: string) => {
+      last.current = { label, action, summary: detail };
+      setStep("building");
+      setFee(null);
+      setSummary(detail ?? null);
+      await runTx(label, () =>
+        action({
+          signing: (built) => {
+            setStep("wallet");
+            if (built) setFee(built.fee);
+          },
+        }),
+      );
+    },
+    [runTx],
+  );
+
+  const retry = useCallback(() => {
+    const previous = last.current;
+    if (previous) void run(previous.label, previous.action, previous.summary);
+  }, [run]);
+
+  return { ...tx, run, retry, step, fee, summary };
+}
+
+const SEGMENTS = ["Prepare", "Wallet", "Network", "Done"] as const;
+
+function segmentIndex(state: TxState, step: TxStep): number {
+  switch (state.phase) {
+    case "working":
+      return step === "building" ? 0 : 1;
+    case "submitted":
+      return 2;
+    case "confirmed":
+      return 4;
+    default:
+      return 0;
+  }
+}
+
+/** What to do after a failure, read from the error text. */
+export function nextStep(message: string): { text: string; faucet?: boolean } {
+  const m = message.toLowerCase();
+  if (/(user|wallet).*(declin|reject|cancel|refus)|(declin|reject|cancel)ed by|code -?[23]\b/.test(m)) {
+    return { text: "You declined in your wallet, so nothing was sent. Try again when you are ready." };
+  }
+  if (/insufficient|not enough|balance|collateral|utxo.*(fully )?depleted|no utxos/.test(m)) {
+    return {
+      text: "Your wallet needs more test ada (tADA) for the fee or the collateral. Get some from the testnet faucet, then try again.",
+      faucet: true,
+    };
+  }
+  if (/fetch|network|timeout|timed out|unreachable|50[234]|429|rate limit/.test(m)) {
+    return { text: "The chain provider did not answer. Wait a moment, then try again." };
+  }
+  return { text: "Nothing was sent. Refresh to read the latest state from the chain, then try again." };
+}
+
+function useElapsed(running: boolean): number {
+  const [start, setStart] = useState<number | null>(null);
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!running) {
+      setStart(null);
+      return;
+    }
+    setStart(Date.now());
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [running]);
+  return start === null ? 0 : Math.max(0, Math.floor((now - start) / 1000));
+}
+
+const FAUCET = "https://docs.cardano.org/cardano-testnets/tools/faucet";
+
+export function TxProgress({ flow, floating = false }: { flow: TxFlow; floating?: boolean }) {
+  const { state, step, fee, summary, reset, retry } = flow;
+  const elapsed = useElapsed(state.phase === "submitted");
+  if (state.phase === "idle") return null;
+
+  const at = segmentIndex(state, step);
+  const failed = state.phase === "error";
+  const title =
+    state.phase === "working"
+      ? step === "building"
+        ? "Preparing the transaction"
+        : "Approve in your wallet"
+      : state.phase === "submitted"
+        ? "Submitted"
+        : state.phase === "confirmed"
+          ? "Confirmed"
+          : "Transaction failed";
+  const icon = state.phase === "confirmed" ? <Check size={14} weight="bold" /> : failed ? <Warning size={14} weight="fill" /> : <DotsThree size={16} weight="bold" />;
+  const help = failed ? nextStep(state.message) : null;
+
+  return (
+    <div
+      className={`tx ${floating ? "tx-floating" : ""} tx-${state.phase}`}
+      role="status"
+      aria-live="polite"
+    >
+      <div className="tx-head">
+        <span className="tx-icon" aria-hidden="true">
+          {icon}
+        </span>
+        <span className="tx-title">
+          <strong>{title}</strong>
+          <span className="tx-label">{state.label}</span>
+        </span>
+        {(state.phase === "confirmed" || failed) && (
+          <button type="button" className="icon-btn icon-btn-sm" onClick={reset} aria-label="Dismiss">
+            <X size={16} aria-hidden="true" />
+          </button>
+        )}
+      </div>
+      {summary && <p className="tx-summary">{summary}</p>}
+      <div className="tx-steps" aria-hidden="true">
+        {SEGMENTS.map((name, i) => {
+          const cls = failed && i === 2 ? "bad" : i < at ? "done" : i === at && !failed ? "current" : "";
+          return (
+            <span key={name} className={`tx-seg ${cls}`}>
+              <span className="tx-seg-bar" />
+              {name}
+            </span>
+          );
+        })}
+      </div>
+      {state.phase === "working" && step === "wallet" && (
+        <p className="tx-note">
+          Check the amounts in your wallet before you sign.
+          {fee !== null && <> Network fee: {formatAda(fee)} tADA.</>}
+        </p>
+      )}
+      {state.phase === "submitted" && (
+        <p className="tx-note">
+          Waiting for a block · {Math.floor(elapsed / 60)}:{String(elapsed % 60).padStart(2, "0")}. A block comes about
+          every 20 seconds; you can leave this page.
+        </p>
+      )}
+      {(state.phase === "submitted" || state.phase === "confirmed") && (
+        <a className="ext-link tx-link" href={state.url} target="_blank" rel="noreferrer">
+          View {shorten(state.txHash, 8, 6)} on the explorer <ArrowUpRight size={13} aria-hidden="true" />
+          <span className="sr-only"> (opens in a new tab)</span>
+        </a>
+      )}
+      {failed && help && (
+        <>
+          <p className="tx-note tx-next">
+            {help.text}
+            {help.faucet && (
+              <>
+                {" "}
+                <a href={FAUCET} target="_blank" rel="noreferrer">
+                  Testnet faucet
+                </a>
+              </>
+            )}
+          </p>
+          <details className="tx-details">
+            <summary>Details</summary>
+            <code>{state.message}</code>
+          </details>
+          <button type="button" className="btn btn-primary" onClick={retry}>
+            Try again
+          </button>
+        </>
+      )}
+    </div>
+  );
+}

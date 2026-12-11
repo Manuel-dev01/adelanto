@@ -1,26 +1,140 @@
 "use client";
 
-import type { Params } from "adelanto-off-chain";
+import type { ClaimPlan, Params } from "adelanto-off-chain";
 
 import { type AccountView, asParams, type Chain } from "@/lib/chain";
-import { formatAmount } from "@/lib/format";
-import { useNow, useTx } from "@/lib/hooks";
+import { formatAmount, percentOf } from "@/lib/format";
+import { useNow } from "@/lib/hooks";
 import type { AccountRecord } from "@/lib/types";
 import type { ConnectedWallet } from "@/lib/wallet";
 
-import { Stat, TxStatus } from "./ui";
+import { ArrowDown } from "./icons";
+import { type TxFlow, TxProgress, useTxFlow } from "./tx";
+import { Dialog, Line } from "./ui";
 
-// A claim from a Pay Account, with its split shown live before signing: the
-// same `planClaim` the transaction is built from (what leaves the streams,
-// what goes to the lender, what the worker gets).
+// A withdrawal (a claim from the Pay Account), with its split computed live
+// before signing by the same `planClaim` the transaction is built from: what
+// leaves the streams, what goes to the lender, what the worker gets.
 
-export function ClaimPanel({
+export function useClaimPlan(chain: Chain, view: AccountView, params: Params): ClaimPlan | null {
+  const now = useNow(1000);
+  if (view.state === null) return null;
+  const asset = { policyId: params.streamPolicyId, assetName: params.streamAssetName };
+  return chain.offchain.planClaim(view.state, view.streams, now, asset);
+}
+
+export function available(plan: ClaimPlan | null): bigint {
+  return plan && plan.claimed > 0n ? plan.claimed : 0n;
+}
+
+/** Build, sign and submit a claim as the owner or as the lien's lender. */
+export function runClaim(
+  flow: TxFlow,
+  chain: Chain,
+  wallet: ConnectedWallet,
+  account: AccountRecord,
+  params: Params,
+  role: "owner" | "lender",
+  summary: string,
+) {
+  return flow.run(
+    role === "owner" ? "Withdraw" : "Withdrawal for repayment",
+    async ({ signing }) => {
+      const { built } = await chain.adelanto.claim(wallet.api, asParams(account.params), params, role);
+      signing(built);
+      await built.sign();
+      await built.submit();
+      return built.txHash;
+    },
+    summary,
+  );
+}
+
+export function splitSummary(plan: ClaimPlan, role: "owner" | "lender"): string {
+  const total = available(plan);
+  if (plan.repay === 0n) return `${formatAmount(total)} tUSD to ${role === "owner" ? "you" : "the worker"}`;
+  return `${formatAmount(total)} tUSD: ${formatAmount(plan.repay)} to the lender, ${formatAmount(plan.ownerShare)} to ${
+    role === "owner" ? "you" : "the worker"
+  }`;
+}
+
+/** The lender/you split as a two-colour bar. */
+export function SplitBar({ toLender, total, label }: { toLender: bigint; total: bigint; label: string }) {
+  const pct = percentOf(toLender, total);
+  return (
+    <div className="split-bar" role="img" aria-label={label}>
+      <span className="split-lender" style={{ width: `${pct}%` }} />
+      <span className="split-you" />
+    </div>
+  );
+}
+
+/** The worker's "Withdraw" sheet. */
+export function WithdrawDialog({
+  open,
+  onClose,
+  plan,
+  onConfirm,
+}: {
+  open: boolean;
+  onClose: () => void;
+  plan: ClaimPlan | null;
+  onConfirm: () => void;
+}) {
+  const amount = available(plan);
+  const repay = plan?.repay ?? 0n;
+  const mine = plan?.ownerShare ?? 0n;
+  return (
+    <Dialog
+      open={open}
+      onClose={onClose}
+      title="Withdraw"
+      footer={
+        <button type="button" className="btn btn-primary btn-lg btn-block" onClick={onConfirm} disabled={amount === 0n}>
+          <ArrowDown size={18} aria-hidden="true" />
+          {repay > 0n ? `Withdraw · you get ${formatAmount(mine)} tUSD` : `Withdraw ${formatAmount(amount)} tUSD`}
+        </button>
+      }
+    >
+      <span className="muted small">Available to withdraw</span>
+      <div className="figure-xl num">
+        {formatAmount(amount)} <span className="unit">tUSD</span>
+      </div>
+      {repay > 0n && plan && (
+        <>
+          <SplitBar toLender={repay} total={amount} label={`${formatAmount(repay)} to your lender, ${formatAmount(mine)} to you`} />
+          <div className="receipt">
+            <Line label={<span className="coral">To your lender</span>}>
+              <strong className="num coral">{formatAmount(repay)} tUSD</strong>
+            </Line>
+            <Line label="To you">
+              <strong className="num">{formatAmount(mine)} tUSD</strong>
+            </Line>
+            <Line label="Owed to lender after this">
+              <strong className="num">{formatAmount(plan.next.lien?.debt ?? 0n)} tUSD</strong>
+            </Line>
+          </div>
+          <p className="muted small">
+            You have an open advance, so your lender is repaid first. The Pay Account enforces this and never sends more
+            than you owe.
+          </p>
+        </>
+      )}
+      <p className="muted small">
+        The amount is worked out again from the chain&apos;s time when you confirm, so it can be slightly higher. The
+        network fee is shown in your wallet before you sign.
+      </p>
+    </Dialog>
+  );
+}
+
+/** A lender triggers a withdrawal on an account that owes them. */
+export function LenderClaim({
   chain,
   account,
   view,
   params,
   wallet,
-  role,
   onDone,
 }: {
   chain: Chain;
@@ -28,51 +142,37 @@ export function ClaimPanel({
   view: AccountView;
   params: Params;
   wallet: ConnectedWallet;
-  role: "owner" | "lender";
   onDone: () => void;
 }) {
-  const now = useNow(1000);
-  const tx = useTx(onDone);
-  if (view.state === null) return null;
-  const asset = { policyId: params.streamPolicyId, assetName: params.streamAssetName };
-  const plan = chain.offchain.planClaim(view.state, view.streams, now, asset);
-  const lien = view.state.lien;
-  const released = plan.claimed > 0n ? plan.claimed : 0n;
-
-  async function claim() {
-    await tx.run(role === "owner" ? "Claim" : "Claim for repayment", async () => {
-      const { built } = await chain.adelanto.claim(wallet.api, asParams(account.params), params, role);
-      await built.sign();
-      await built.submit();
-      return built.txHash;
-    });
-  }
+  const plan = useClaimPlan(chain, view, params);
+  const flow = useTxFlow(onDone);
+  if (plan === null) return null;
+  const amount = available(plan);
 
   return (
-    <div>
-      <div className="stats">
-        <Stat label="Claimable now" value={`${formatAmount(released)} tUSD`} />
-        <Stat label="To the lender" value={`${formatAmount(plan.repay)} tUSD`} hint={lien ? "repaid first" : "no lien"} />
-        <Stat label={role === "owner" ? "To you" : "To the worker"} value={`${formatAmount(plan.ownerShare)} tUSD`} />
-        {lien && (
-          <Stat
-            label="Debt after"
-            value={`${formatAmount(plan.next.lien?.debt ?? 0n)} tUSD`}
-            hint={plan.next.lien ? "lien stays open" : "lien cleared"}
-          />
-        )}
-      </div>
-      <div className="row">
-        <button className="button" onClick={claim} disabled={tx.busy || view.streams.length === 0 || released === 0n}>
-          {role === "owner" ? "Claim" : "Claim for repayment"}
-        </button>
-        <span className="muted small-text">
-          {view.streams.length === 0
-            ? "No streams to claim from."
-            : "Figures update every second; the transaction uses the chain's time when you click."}
-        </span>
-      </div>
-      <TxStatus state={tx.state} onDismiss={tx.reset} />
+    <div className="stack-sm">
+      <Line label="Worker's available pay">
+        <span className="num">{formatAmount(amount)} tUSD</span>
+      </Line>
+      <Line label="To you now">
+        <span className="num good">{formatAmount(plan.repay)} tUSD</span>
+      </Line>
+      <Line label="To the worker">
+        <span className="num">{formatAmount(plan.ownerShare)} tUSD</span>
+      </Line>
+      <button
+        type="button"
+        className="btn btn-ghost btn-block"
+        onClick={() => void runClaim(flow, chain, wallet, account, params, "lender", splitSummary(plan, "lender"))}
+        disabled={flow.busy || view.streams.length === 0 || amount === 0n}
+      >
+        Trigger withdrawal
+      </button>
+      <p className="muted small">
+        Withdraws the worker&apos;s earned pay on their behalf. You receive what you are owed first and the rest goes to
+        them. Never more than owed.
+      </p>
+      <TxProgress flow={flow} />
     </div>
   );
 }

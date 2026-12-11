@@ -1,18 +1,21 @@
 "use client";
 
 import type { Stream } from "adelanto-off-chain";
+import type { ReactNode } from "react";
 
 import { type Chain, explorerTx, streamTotal } from "@/lib/chain";
-import { formatAmount, formatDuration, formatTime, percentOf } from "@/lib/format";
+import { formatAmount, formatDuration, percentOf, shorten } from "@/lib/format";
 import { useNow } from "@/lib/hooks";
 
-import { Badge, Mono, Progress, TxLink } from "./ui";
+import { Buildings, WaveSine } from "./icons";
+import type { Schedule } from "./ticker";
+import { formatDecimal } from "./ticker";
+import { Badge, Progress, TxLink } from "./ui";
 
-// Streams with a live ticker: what has vested is recomputed every second
-// with the library's own `vestedQuantity`, the function the vesting validator
-// uses.
+// Pay streams. Vested and claimed amounts are recomputed every second with
+// the library's own `vestedQuantity`, the function the vesting validator uses.
 
-type Asset = { policyId: string; assetName: string };
+export type Asset = { policyId: string; assetName: string };
 
 export type StreamFigures = {
   total: bigint;
@@ -34,95 +37,109 @@ export function streamFigures(chain: Chain, stream: Stream, asset: Asset, now: n
   return { total, held, vested, claimed, claimable };
 }
 
-function streamStatus(stream: Stream, now: number) {
-  if (now < stream.datum.startTime) return <Badge tone="info">Starts in {formatDuration(stream.datum.startTime - now)}</Badge>;
-  if (now < stream.datum.endTime) return <Badge tone="good">Vesting · {formatDuration(stream.datum.endTime - now)} left</Badge>;
-  if (now < stream.datum.recoveryTime) return <Badge>Fully vested</Badge>;
-  return <Badge tone="warn">Recoverable by employer</Badge>;
+/** Each stream's linear schedule, for the live ticker. */
+export function schedulesOf(streams: Stream[], asset: Asset): Schedule[] {
+  return streams.map((s) => ({
+    total: Number(streamTotal(s, asset.policyId, asset.assetName)),
+    start: s.datum.startTime,
+    end: s.datum.endTime,
+  }));
 }
 
-/** Live "earned so far" across a list of streams. */
-export function EarnedTicker({ chain, streams, asset }: { chain: Chain; streams: Stream[]; asset: Asset }) {
-  const now = useNow(1000);
-  const sum = streams.reduce(
-    (acc, s) => {
-      const f = streamFigures(chain, s, asset, now);
-      return { vested: acc.vested + f.vested, total: acc.total + f.total, claimable: acc.claimable + f.claimable };
-    },
-    { vested: 0n, total: 0n, claimable: 0n },
-  );
-  return (
-    <div>
-      <div className="stat-label">Earned so far</div>
-      <div className="ticker" aria-live="off">
-        {formatAmount(sum.vested)} <span className="small-text">/ {formatAmount(sum.total)} tUSD</span>
-      </div>
-      <Progress value={percentOf(sum.vested, sum.total)} label="Earned so far" />
-      <p className="muted small-text">Claimable now: {formatAmount(sum.claimable)} tUSD</p>
-    </div>
-  );
+export function shortDate(ms: number, withTime = false): string {
+  return new Date(ms).toLocaleString("en-US", {
+    month: "short",
+    day: "numeric",
+    ...(withTime ? { hour: "numeric", minute: "2-digit" } : {}),
+  });
 }
 
-export function StreamTable({
+/** "Dec 3 → Jan 2", with times when the stream is shorter than two days. */
+export function period(stream: Stream): string {
+  const { startTime, endTime } = stream.datum;
+  const withTime = endTime - startTime < 2 * 86_400_000;
+  return `${shortDate(startTime, withTime)} → ${shortDate(endTime, withTime)}`;
+}
+
+export function streamStatus(stream: Stream, now: number): { text: string; tone: "info" | "good" | "neutral" | "warn" } {
+  const { startTime, endTime, recoveryTime } = stream.datum;
+  if (now < startTime) return { text: `Starts in ${formatDuration(startTime - now)}`, tone: "info" };
+  if (now < endTime) return { text: `Ends in ${formatDuration(endTime - now)}`, tone: "good" };
+  if (now < recoveryTime) return { text: "Fully earned", tone: "neutral" };
+  return { text: "Recoverable by the employer", tone: "warn" };
+}
+
+/** Pay per day, from the schedule, for display. */
+export function perDay(total: bigint, stream: Stream): string {
+  const days = (stream.datum.endTime - stream.datum.startTime) / 86_400_000;
+  return days > 0 ? formatDecimal(Number(total) / days, 2) : formatAmount(total);
+}
+
+function lockerText(stream: Stream): string {
+  const locker = stream.datum.locker;
+  return `${locker.kind === "key" ? "Employer key" : "Employer script"} ${shorten(locker.hash, 6, 4)}`;
+}
+
+/**
+ * The streams of one account (worker view) or of one employer (employer
+ * view, with `accountLabel` naming each stream's Pay Account).
+ */
+export function StreamList({
   chain,
   streams,
   asset,
   accountLabel,
+  empty,
 }: {
   chain: Chain;
   streams: Stream[];
   asset: Asset;
-  /** Shows an Account column with this label for each stream's beneficiary. */
   accountLabel?: (hash: string) => string | undefined;
+  empty?: ReactNode;
 }) {
   const now = useNow(1000);
-  if (streams.length === 0) return <p className="muted">No streams yet.</p>;
+  if (streams.length === 0) return <div className="empty">{empty ?? "No pay streams yet."}</div>;
   const sorted = [...streams].sort((a, b) => b.datum.startTime - a.datum.startTime);
   return (
-    <div className="table-wrap">
-      <table>
-        <thead>
-          <tr>
-            {accountLabel && <th>Account</th>}
-            <th>Period</th>
-            <th className="num">Total</th>
-            <th className="num">Vested</th>
-            <th className="num">Claimed</th>
-            <th style={{ minWidth: 140 }}>Progress</th>
-            <th>Status</th>
-            <th>UTxO</th>
-          </tr>
-        </thead>
-        <tbody>
-          {sorted.map((s) => {
-            const f = streamFigures(chain, s, asset, now);
-            const key = `${s.utxo.input.txHash}#${s.utxo.input.outputIndex}`;
-            const hash = s.datum.beneficiary.hash;
-            return (
-              <tr key={key}>
-                {accountLabel && <td>{accountLabel(hash) ?? <Mono value={hash} />}</td>}
-                <td className="small-text">
-                  {formatTime(s.datum.startTime)}
-                  <br />→ {formatTime(s.datum.endTime)}
-                </td>
-                <td className="num">{formatAmount(f.total)}</td>
-                <td className="num">{formatAmount(f.vested)}</td>
-                <td className="num">{formatAmount(f.claimed)}</td>
-                <td>
-                  <Progress value={percentOf(f.vested, f.total)} label="Vested" />
-                  <span className="muted small-text">
-                    {percentOf(f.vested, f.total).toFixed(1)}% vested · {percentOf(f.claimed, f.total).toFixed(1)}% claimed
-                  </span>
-                </td>
-                <td>{streamStatus(s, now)}</td>
-                <td>
-                  <TxLink url={explorerTx(chain.config, s.utxo.input.txHash)} hash={s.utxo.input.txHash} />
-                </td>
-              </tr>
-            );
-          })}
-        </tbody>
-      </table>
-    </div>
+    <ul className="item-list">
+      {sorted.map((s) => {
+        const f = streamFigures(chain, s, asset, now);
+        const key = `${s.utxo.input.txHash}#${s.utxo.input.outputIndex}`;
+        const hash = s.datum.beneficiary.hash;
+        const status = streamStatus(s, now);
+        const name = accountLabel ? (accountLabel(hash) ?? "Unregistered account") : "Pay stream";
+        return (
+          <li key={key} className="item">
+            <span className="tile tile-info" aria-hidden="true">
+              {accountLabel ? <WaveSine size={20} /> : <Buildings size={20} />}
+            </span>
+            <div className="item-main">
+              <div className="item-row">
+                <strong>{name}</strong>
+                <span className="num strong">{formatAmount(f.total)} tUSD</span>
+              </div>
+              <div className="item-row muted small">
+                <span>{accountLabel ? <span className="mono">{shorten(hash, 8, 4)}</span> : lockerText(s)}</span>
+                <span>
+                  {perDay(f.total, s)} tUSD/day · {period(s)}
+                </span>
+              </div>
+              <Progress value={percentOf(f.vested, f.total)} label={`${name}: share earned`} />
+              <div className="item-row small">
+                <span className="muted">
+                  Earned <span className="num">{formatAmount(f.vested)}</span> · Withdrawn{" "}
+                  <span className="num">{formatAmount(f.claimed)}</span>
+                </span>
+                <Badge tone={status.tone}>{status.text}</Badge>
+              </div>
+              <div className="item-row small">
+                <span />
+                <TxLink url={explorerTx(chain.config, s.utxo.input.txHash)} label="Latest transaction" />
+              </div>
+            </div>
+          </li>
+        );
+      })}
+    </ul>
   );
 }
