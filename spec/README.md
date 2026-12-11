@@ -23,3 +23,5 @@ against: if the code and the spec disagree, one of them is wrong.
 
 - [`adelanto.md`](adelanto.md): Adelanto, streamed pay with on-chain advances.
   The protocol this project builds.
+- [`treasury.md`](treasury.md): the employer treasury, a library smart wallet
+  whose funds can only leave into pay streams.
