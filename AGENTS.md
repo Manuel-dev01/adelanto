@@ -31,7 +31,7 @@ adelanto/
 ├── on-chain/                   # Aiken — validators / smart-contract logic (produces the blueprint)
 ├── off-chain/                  # MeshJS — transaction building & submission
 ├── devnet/                     # Yaci DevKit — local throwaway chain
-├── frontend/                   # Next.js — the web app (employer, worker, lender views)
+├── frontend/                   # Next.js — the web app (employer, treasury, worker, lender views)
 ├── blueprint/                  # CIP-57 Plutus blueprint (plutus.json lands here after on-chain build)
 ├── spec/                       # Protocol specification (plain Markdown, not executed)
 └── README.md
@@ -71,7 +71,7 @@ A local throwaway chain for development and integration tests. Its `dev` is a **
 
 ### Frontend — Next.js (`frontend/`, TypeScript)
 
-The web app. It **consumes the off-chain package** (`adelanto-off-chain`, linked as `file:../off-chain`, public exports only) and never the on-chain source; its `build` and `test` build that package first when it is stale. It targets a public network from `frontend/.env.local` (copied from `.env.example`). The chain provider is reached through the server route `/api/provider`, so a provider key never reaches the browser, and wallets are CIP-30. Account parameters and the two-signature advance hand-off live in a small server-side store (`frontend/.data/`, git-ignored). Run it with `just frontend` (a top-level recipe, not part of any aggregate). Official docs: https://nextjs.org/docs
+The web app. It **consumes the off-chain package** (`adelanto-off-chain`, linked as `file:../off-chain`, public exports only) and never the on-chain source; its `build` and `test` build that package first when it is stale. It targets a public network from `frontend/.env.local` (copied from `.env.example`). The chain provider is reached through the server route `/api/provider`, so a provider key never reaches the browser, and wallets are CIP-30. Account and treasury parameters and the two-signature advance hand-off live in a small server-side store (`frontend/.data/`, git-ignored). Run it with `just frontend` (a top-level recipe, not part of any aggregate). Official docs: https://nextjs.org/docs
 
 ## Specification (`spec/`)
 

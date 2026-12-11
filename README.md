@@ -24,6 +24,8 @@ just frontend   # the web app on http://localhost:3000, against preprod
 
 `just frontend` copies `frontend/.env.example` to `frontend/.env.local` on its first run. The first start installs and compiles the app, which takes a couple of minutes; on a fresh clone `just build` takes about 7 minutes and `just test` about 5. It works as is: it talks to preprod through [Koios](https://koios.rest), which needs no key. A `KOIOS_TOKEN` (higher rate limits) or a `BLOCKFROST_PROJECT_ID` can be set there; either stays on the server.
 
+The app has a page per role: **Employer** (stream pay to a Pay Account), **Treasury** (create an employer treasury, deposit into it and fund streams from it), **Worker** (open a Pay Account, watch pay vest, withdraw, ask for an advance) and **Lender** (quote and sign advances, trigger repayments). Connect a CIP-30 wallet such as Lace or Eternl set to Preprod.
+
 The command line drives the same protocol (wallets in `off-chain/.env.local`, see `off-chain/.env.example`):
 
 ```bash
@@ -175,7 +177,7 @@ The project was built with Claude Code as a pair programmer, working from the `A
 - **One advance at a time** per account, repaid only through claims.
 - **Test asset.** The demo stream asset is a test token; with ada as the stream asset, a debt's value would move with ada.
 - **Frontend store.** The account registry and the advance hand-off are kept by the app's server without authentication; wallet-signed requests (CIP-8) are next.
-- **Treasury.** The treasury pins where money goes and who can recover it, not which Pay Account or schedule a stream names, and has no tUSD spending limit (the library's limits count ada only); its admin can still close it. CLI only, devnet-tested, not on preprod. See [`spec/treasury.md`](spec/treasury.md) §7.
+- **Treasury.** The treasury pins where money goes and who can recover it, not which Pay Account or schedule a stream names, and has no tUSD spending limit (the library's limits count ada only); its admin can still close it. On the CLI and the Treasury page; its end-to-end test runs on the devnet. See [`spec/treasury.md`](spec/treasury.md) §7.
 - **Next:** a pooled lender vault, parameters governed by a DAO, an audit, and formal proofs of the spec's invariants.
 
 Friction met while building, with the time each cost: [`FEEDBACK.md`](FEEDBACK.md).

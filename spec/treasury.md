@@ -77,7 +77,7 @@ Constr 0 [
 
 ### 3.4 Off-chain record
 
-The CLI keeps `TreasuryDeployment { settings, seedUtxo, employerKeyHash, maxFee }` under `treasury` in `adelanto.json` (optional, so older files still load). Every script, address and hash above derives from it.
+The CLI keeps `TreasuryDeployment { settings, seedUtxo, employerKeyHash, maxFee }` under `treasury` in `adelanto.json` (optional, so older files still load). The web app's Treasury page registers the same record in its server-side store after creating a treasury (`/api/treasuries`, which derives the wallet hash and address itself), and can list others from `ADELANTO_TREASURIES`. Every script, address and hash above derives from it.
 
 ## 4. Action set (transaction shapes)
 
@@ -121,7 +121,7 @@ Claims and advances are [`adelanto.md`](adelanto.md) §4.3 and §4.4. After `rec
 
 ### 4.5 Reconfigure and close
 
-Library `walletUpdatePermissionsParts` and `walletCloseParts`, admin only. Not wrapped by the Adelanto client or CLI in this version.
+Library `walletUpdatePermissionsParts` and `walletCloseParts`, admin only. Not wrapped by the Adelanto client, CLI or web app in this version.
 
 ## 5. Determinism & time
 
@@ -158,4 +158,5 @@ Under the `Spend` path, with the library wallet's own invariants (library spec �
 ## Implementation
 
 - Off-chain: `off-chain/src/adelanto/treasury.ts` (parts builders and the `Treasury` client), CLI commands `treasury-init`, `treasury-deposit`, `treasury-status` and `stream --from-treasury` in `off-chain/src/cli.ts`.
+- Web app: `frontend/src/components/treasury.tsx` (page `/treasury`: create in two transactions, deposit, fund a stream), registry in `frontend/src/lib/server/treasuries.ts` and `frontend/src/app/api/treasuries/route.ts`.
 - Library: `@contracts-library/meshjs` 0.2.0 (`smartWalletScript`, `walletMintParts`, `walletDepositParts`, `walletSpendParts`, `fullRecipientAllowListScript`, `recipientDatumCheckScript`, `feeCapScript`, `settingsScript`, `launchParts`, `lockParts`); the validators ship precompiled in the npm package.
