@@ -1,6 +1,7 @@
 import { findAccount } from "@/lib/server/accounts";
 import { createRequest, publicAdvance } from "@/lib/server/advances";
-import { handle, json, readJson } from "@/lib/server/http";
+import { handle, json } from "@/lib/server/http";
+import { readSigned, requireSigner } from "@/lib/server/signed";
 import { read, RequestError, update } from "@/lib/server/store";
 import { isHex } from "@/lib/validate";
 
@@ -19,16 +20,20 @@ export function GET(request: Request) {
   });
 }
 
-/** Request an advance: `{ accountId, principal }` (principal in tUSD units). */
+/** Request an advance: `{ accountId, principal, auth }` (principal in tUSD units), signed by the account's owner. */
 export function POST(request: Request) {
   return handle(async () => {
-    const body = (await readJson(request)) as Record<string, unknown> | null;
-    const accountId = body?.accountId;
+    const { body, signer } = await readSigned(request, "/api/advances", { action: "request-advance" });
+    const accountId = body.accountId;
     if (!isHex(accountId, 28)) throw new RequestError("accountId must be an account hash");
-    if ((await findAccount(accountId)) === undefined) {
-      throw new RequestError("This account is not registered", 404);
-    }
-    const advance = await update((data) => createRequest(data, accountId, body?.principal, Date.now()));
+    const account = await findAccount(accountId);
+    if (account === undefined) throw new RequestError("This account is not registered", 404);
+    requireSigner(
+      signer,
+      [account.params.owner],
+      "Only the account's owner can ask for an advance on it. Connect the wallet that owns this Pay Account.",
+    );
+    const advance = await update((data) => createRequest(data, accountId, body.principal, Date.now()));
     return json({ advance: publicAdvance(advance) }, 201);
   });
 }

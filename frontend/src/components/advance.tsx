@@ -4,11 +4,12 @@ import type { BuiltTx } from "@meshsdk/core";
 import type { Params } from "adelanto-off-chain";
 import { type FormEvent, type ReactNode, useEffect, useState } from "react";
 
-import { advanceAction, getAdvance, listAdvances, requestAdvance } from "@/lib/api";
+import { advanceAction, getAdvance, listAdvances, requestAdvance, send } from "@/lib/api";
 import { type AccountView, asParams, type Chain } from "@/lib/chain";
 import { errorMessage } from "@/lib/errors";
 import { formatAmount, formatBps, formatDuration, parseAmount, shorten } from "@/lib/format";
 import { useLoad } from "@/lib/hooks";
+import { signChange } from "@/lib/sign";
 import type { AccountRecord, AdvanceRecord } from "@/lib/types";
 import type { ConnectedWallet } from "@/lib/wallet";
 
@@ -78,6 +79,7 @@ export function AdvanceCard({
   const requests = useLoad(() => listAdvances(account.id), [account.id]);
   const [wizard, setWizard] = useState<Wizard>(0);
   const [cancelError, setCancelError] = useState<string | null>(null);
+  const [cancelling, setCancelling] = useState(false);
 
   useEffect(() => {
     const timer = setInterval(requests.reload, 15_000);
@@ -110,12 +112,16 @@ export function AdvanceCard({
     const principal = BigInt(open.principal);
     await flow.run(
       `Approve advance · receive ${formatAmount(principal)} tUSD`,
-      async ({ signing }) => {
+      async ({ signing, confirming }) => {
+        // Marking the advance completed is signed before the transaction, so
+        // the record follows once it is submitted without another prompt.
+        confirming();
+        const completed = await signChange(wallet, advanceAction(open.id, { action: "complete", txHash: built.txHash }));
         // The lender pays the fee, so none is shown to the worker.
         signing();
         await built.sign({ signers: wallet.api, partial: false });
         await built.submit();
-        await advanceAction(open.id, { action: "complete", txHash: built.txHash }).catch(() => undefined);
+        await send(completed).catch(() => undefined);
         return built.txHash;
       },
     );
@@ -124,11 +130,14 @@ export function AdvanceCard({
   async function cancel() {
     if (!open) return;
     setCancelError(null);
+    setCancelling(true);
     try {
-      await advanceAction(open.id, { action: "cancel" });
+      await send(await signChange(wallet, advanceAction(open.id, { action: "cancel" })));
       requests.reload();
     } catch (e) {
       setCancelError(errorMessage(e));
+    } finally {
+      setCancelling(false);
     }
   }
 
@@ -138,7 +147,7 @@ export function AdvanceCard({
       offer={offer.data}
       error={offer.error}
       owner={account.params.owner}
-      busy={flow.busy}
+      busy={flow.busy || cancelling}
       onApprove={approve}
       onDecline={cancel}
     />
@@ -178,8 +187,8 @@ export function AdvanceCard({
             View progress
           </button>
           {!offered && (
-            <button type="button" className="btn btn-link" onClick={cancel}>
-              Cancel request
+            <button type="button" className="btn btn-link" onClick={cancel} disabled={cancelling}>
+              {cancelling ? "Confirm in your wallet…" : "Cancel request"}
             </button>
           )}
         </div>
@@ -252,6 +261,7 @@ export function AdvanceCard({
         step={wizard}
         setStep={setWizard}
         chain={chain}
+        wallet={wallet}
         account={account}
         params={params}
         limit={limit}
@@ -331,6 +341,7 @@ function AdvanceWizard({
   step,
   setStep,
   chain,
+  wallet,
   account,
   params,
   limit,
@@ -345,6 +356,7 @@ function AdvanceWizard({
   step: Wizard;
   setStep: (step: Wizard) => void;
   chain: Chain;
+  wallet: ConnectedWallet;
   account: AccountRecord;
   params: Params;
   limit: bigint;
@@ -358,7 +370,9 @@ function AdvanceWizard({
 }) {
   const [text, setText] = useState("");
   const [agree, setAgree] = useState(false);
-  const [busy, setBusy] = useState(false);
+  // The request is signed by the account's owner (a message, no transaction), then sent.
+  const [stage, setStage] = useState<"idle" | "signing" | "sending">("idle");
+  const busy = stage !== "idle";
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -377,16 +391,18 @@ function AdvanceWizard({
   async function submit(event?: FormEvent) {
     event?.preventDefault();
     if (!valid || amount === null || !agree) return;
-    setBusy(true);
+    setStage("signing");
     setError(null);
     try {
-      await requestAdvance(account.id, amount);
+      const signed = await signChange(wallet, requestAdvance(account.id, amount));
+      setStage("sending");
+      await send(signed);
       onRequested();
       setStep(3);
     } catch (e) {
       setError(errorMessage(e));
     } finally {
-      setBusy(false);
+      setStage("idle");
     }
   }
 
@@ -492,7 +508,11 @@ function AdvanceWizard({
     );
     footer = (
       <button type="submit" form="advance-review" className="btn btn-primary btn-lg btn-block" disabled={!agree || busy}>
-        {busy ? "Sending…" : `Request ${formatAmount(amount)} tUSD`}
+        {stage === "signing"
+          ? "Sign the message in your wallet…"
+          : stage === "sending"
+            ? "Sending…"
+            : `Request ${formatAmount(amount)} tUSD`}
       </button>
     );
   } else {

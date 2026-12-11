@@ -159,6 +159,12 @@ describe("transaction progress", () => {
     expect(screen.getByText(/Network fee: 0.19 tADA/)).toBeTruthy();
   });
 
+  it("shows the message to sign, which moves no funds, before the transaction", () => {
+    render(<TxProgress flow={fakeFlow({ phase: "working", label: "Open Pay Account" }, { step: "message" })} />);
+    expect(screen.getByText("Sign a message in your wallet")).toBeTruthy();
+    expect(screen.getByText(/moves no funds/)).toBeTruthy();
+  });
+
   it("links the explorer once submitted and confirmed", () => {
     render(<TxProgress flow={fakeFlow({ phase: "submitted", label: "Withdraw", txHash: "abcdef0123456789", url })} />);
     expect(screen.getByText("Submitted")).toBeTruthy();
@@ -182,6 +188,8 @@ describe("transaction progress", () => {
     expect(nextStep("Failed to fetch").text).toMatch(/provider/);
     expect(nextStep("Something else").text).toMatch(/Nothing was sent/);
     expect(nextStep("SUBMIT_FAILED: BadInputsUTxO ... CollateralContainsNonADA").text).toMatch(/already spent/);
+    expect(nextStep("You declined to sign the message, so nothing was changed.").text).toMatch(/You declined/);
+    expect(nextStep("The signed message has expired, or your computer's clock is off").text).toMatch(/clock/);
   });
 
   it("shows the summary of the transaction actually built, also on a retry", async () => {

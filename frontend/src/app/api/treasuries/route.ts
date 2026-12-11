@@ -1,10 +1,13 @@
-import { handle, json, readJson } from "@/lib/server/http";
+import { handle, json } from "@/lib/server/http";
+import { readSigned, requireSigner } from "@/lib/server/signed";
 import { LIMITS, RequestError, update } from "@/lib/server/store";
 import { deriveTreasury, listTreasuries } from "@/lib/server/treasuries";
 import { checkLabel, checkTreasuryDeployment, isHex } from "@/lib/validate";
 
 // The treasury registry: the parameters of each employer treasury created in
 // this app, so the page can find it again (nothing on chain indexes them).
+// Registering is signed by the treasury's employer key (its admin, and the
+// key the registry is listed by); see lib/server/signed.ts.
 
 export const dynamic = "force-dynamic";
 
@@ -19,15 +22,20 @@ export function GET(request: Request) {
   });
 }
 
-/** Register a treasury: `{ deployment, label?, createTxHash? }`. The id is derived here. */
+/** Register a treasury: `{ deployment, label?, createTxHash?, auth }`, signed by its employer. The id is derived here. */
 export function POST(request: Request) {
   return handle(async () => {
-    const body = (await readJson(request)) as Record<string, unknown> | null;
-    const deployment = checkTreasuryDeployment(body?.deployment);
+    const { body, signer } = await readSigned(request, "/api/treasuries", { action: "register-treasury" });
+    const deployment = checkTreasuryDeployment(body.deployment);
     if (!deployment.ok) throw new RequestError(deployment.error);
-    const label = checkLabel(body?.label, "Payroll treasury");
+    requireSigner(
+      signer,
+      [deployment.value.employerKeyHash],
+      "Only the treasury's employer can list it. Connect the wallet that created it.",
+    );
+    const label = checkLabel(body.label, "Payroll treasury");
     if (!label.ok) throw new RequestError(label.error);
-    const createTxHash = body?.createTxHash;
+    const createTxHash = body.createTxHash;
     if (createTxHash !== undefined && !isHex(createTxHash, 32)) {
       throw new RequestError("createTxHash must be a 32-byte hash in hex");
     }

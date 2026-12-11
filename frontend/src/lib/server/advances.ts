@@ -1,5 +1,6 @@
 import type { AdvanceRecord, OfferTx } from "../types";
 import { checkAmount, checkOfferTx, isAddress, isHex } from "../validate";
+import { paymentKeyHash, requireSigner } from "./signed";
 import { type Advance, LIMITS, newId, RequestError, type StoreData } from "./store";
 
 // Advance requests and their hand-off (an OpenAdvance needs the worker's and
@@ -12,6 +13,12 @@ import { type Advance, LIMITS, newId, RequestError, type StoreData } from "./sto
 // The worker requests; a lender builds the transaction as payer, signs it and
 // stores it as the offer; the worker restores it, checks it, signs and
 // submits. Pure transitions on the store's data.
+//
+// Each move is signed (see signed.ts) by the party it belongs to: the worker
+// (the account's owner) requests, cancels and completes; the lender offers
+// (with the key of lenderAddress) and withdraws their own offer. A lender may
+// also mark their offer completed: both signed the transaction, and the
+// worker's browser may not have recorded it.
 
 const OPEN: ReadonlySet<AdvanceRecord["status"]> = new Set(["requested", "offered"]);
 
@@ -52,16 +59,25 @@ function requireStatus(advance: Advance, ...statuses: AdvanceRecord["status"][])
   }
 }
 
-export function applyAction(data: StoreData, id: string, body: unknown, now: number): Advance {
+/** Who moves an advance: the request's signer, and the owner of the advance's account. */
+export type Actor = { signer: string; owner: string };
+
+export function applyAction(data: StoreData, id: string, body: unknown, now: number, actor: Actor): Advance {
   const advance = data.advances.find((a) => a.id === id);
   if (advance === undefined) throw new RequestError("No such advance", 404);
   const input = (typeof body === "object" && body !== null ? body : {}) as Record<string, unknown>;
+  const lender = advance.offer ? paymentKeyHash(advance.offer.lenderAddress) : "";
   switch (input.action) {
     case "offer": {
       requireStatus(advance, "requested");
       const tx = checkOfferTx(input.tx);
       if (!tx.ok) throw new RequestError(tx.error);
       if (!isAddress(input.lenderAddress)) throw new RequestError("lenderAddress must be a bech32 address");
+      requireSigner(
+        actor.signer,
+        [paymentKeyHash(input.lenderAddress)],
+        "An offer must be signed by the wallet that pays it (the key of lenderAddress)",
+      );
       const debt = checkAmount(input.debt, "debt");
       if (!debt.ok) throw new RequestError(debt.error);
       if (debt.value < BigInt(advance.principal)) throw new RequestError("debt must be at least the principal");
@@ -77,12 +93,14 @@ export function applyAction(data: StoreData, id: string, body: unknown, now: num
     }
     case "withdraw":
       requireStatus(advance, "offered");
+      requireSigner(actor.signer, [lender], "Only the lender who made this offer can withdraw it");
       advance.status = "requested";
       delete advance.offer;
       delete advance.offerTx;
       break;
     case "complete":
       requireStatus(advance, "offered");
+      requireSigner(actor.signer, [actor.owner, lender], "Only the worker or this offer's lender can mark it completed");
       if (!isHex(input.txHash, 32) || input.txHash !== advance.offer?.txHash) {
         throw new RequestError("txHash must be the hash of the offered transaction");
       }
@@ -92,6 +110,7 @@ export function applyAction(data: StoreData, id: string, body: unknown, now: num
       break;
     case "cancel":
       requireStatus(advance, "requested", "offered");
+      requireSigner(actor.signer, [actor.owner], "Only the worker who asked for this advance can cancel it");
       advance.status = "cancelled";
       delete advance.offerTx;
       break;

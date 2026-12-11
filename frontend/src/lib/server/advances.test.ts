@@ -1,10 +1,18 @@
+// @vitest-environment node
+import { pubKeyAddress, serializeAddressObj } from "@meshsdk/core";
 import { describe, expect, it } from "vitest";
 
-import { applyAction, createRequest, publicAdvance } from "./advances";
+import { type Actor, applyAction, createRequest, publicAdvance } from "./advances";
 import { RequestError, type StoreData } from "./store";
 
 const ACCOUNT = "ab".repeat(28);
-const LENDER = "addr_test1wq3dukum8kmu960hemu584wg5mnxwxf3zsege9nkya4ghvg0mmkaq";
+// Key hashes of the account's owner (the worker), the lender and someone else.
+const WORKER = "01".repeat(28);
+const LENDER_KEY = "02".repeat(28);
+const STRANGER = "03".repeat(28);
+const LENDER = serializeAddressObj(pubKeyAddress(LENDER_KEY), 0);
+const SCRIPT_LENDER = "addr_test1wq3dukum8kmu960hemu584wg5mnxwxf3zsege9nkya4ghvg0mmkaq";
+const as = (signer: string): Actor => ({ signer, owner: WORKER });
 const TX = { kind: "BuiltTx", version: 1, txHash: "cd".repeat(32), built: {} };
 
 const empty = (): StoreData => ({ version: 1, accounts: [], advances: [] });
@@ -25,12 +33,12 @@ describe("advance hand-off", () => {
     const a = createRequest(data, ACCOUNT, "100", 1);
     expect(a.status).toBe("requested");
 
-    applyAction(data, a.id, { action: "offer", tx: TX, lenderAddress: LENDER, debt: "102" }, 2);
+    applyAction(data, a.id, { action: "offer", tx: TX, lenderAddress: LENDER, debt: "102" }, 2, as(LENDER_KEY));
     expect(a.status).toBe("offered");
     expect(a.offer).toEqual({ lenderAddress: LENDER, txHash: TX.txHash, debt: "102", offeredAt: 2 });
     expect(publicAdvance(a)).not.toHaveProperty("offerTx");
 
-    applyAction(data, a.id, { action: "complete", txHash: TX.txHash }, 3);
+    applyAction(data, a.id, { action: "complete", txHash: TX.txHash }, 3, as(WORKER));
     expect(a.status).toBe("completed");
     expect(a.txHash).toBe(TX.txHash);
     expect(a.offerTx).toBeUndefined();
@@ -45,27 +53,72 @@ describe("advance hand-off", () => {
   it("refuses a completion with another transaction, and a debt below the principal", () => {
     const data = empty();
     const a = createRequest(data, ACCOUNT, "100", 1);
-    expect(refused(() => applyAction(data, a.id, { action: "offer", tx: TX, lenderAddress: LENDER, debt: "99" }, 2)).status).toBe(400);
-    applyAction(data, a.id, { action: "offer", tx: TX, lenderAddress: LENDER, debt: "102" }, 2);
-    expect(refused(() => applyAction(data, a.id, { action: "complete", txHash: "ef".repeat(32) }, 3)).status).toBe(400);
+    const offer = { action: "offer", tx: TX, lenderAddress: LENDER };
+    expect(refused(() => applyAction(data, a.id, { ...offer, debt: "99" }, 2, as(LENDER_KEY))).status).toBe(400);
+    applyAction(data, a.id, { ...offer, debt: "102" }, 2, as(LENDER_KEY));
+    const other = { action: "complete", txHash: "ef".repeat(32) };
+    expect(refused(() => applyAction(data, a.id, other, 3, as(WORKER))).status).toBe(400);
   });
 
   it("withdraws an offer back to requested, and cancels", () => {
     const data = empty();
     const a = createRequest(data, ACCOUNT, "100", 1);
-    applyAction(data, a.id, { action: "offer", tx: TX, lenderAddress: LENDER, debt: "102" }, 2);
-    applyAction(data, a.id, { action: "withdraw" }, 3);
+    const offer = { action: "offer", tx: TX, lenderAddress: LENDER, debt: "102" };
+    applyAction(data, a.id, offer, 2, as(LENDER_KEY));
+    applyAction(data, a.id, { action: "withdraw" }, 3, as(LENDER_KEY));
     expect(a.status).toBe("requested");
     expect(a.offer).toBeUndefined();
-    applyAction(data, a.id, { action: "cancel" }, 4);
+    applyAction(data, a.id, { action: "cancel" }, 4, as(WORKER));
     expect(a.status).toBe("cancelled");
-    expect(refused(() => applyAction(data, a.id, { action: "offer", tx: TX, lenderAddress: LENDER, debt: "102" }, 5)).status).toBe(409);
+    expect(refused(() => applyAction(data, a.id, offer, 5, as(LENDER_KEY))).status).toBe(409);
   });
 
   it("refuses unknown actions and ids", () => {
     const data = empty();
     const a = createRequest(data, ACCOUNT, "100", 1);
-    expect(refused(() => applyAction(data, a.id, { action: "delete" }, 2)).status).toBe(400);
-    expect(refused(() => applyAction(data, "nope", { action: "cancel" }, 2)).status).toBe(404);
+    expect(refused(() => applyAction(data, a.id, { action: "delete" }, 2, as(WORKER))).status).toBe(400);
+    expect(refused(() => applyAction(data, "nope", { action: "cancel" }, 2, as(WORKER))).status).toBe(404);
+  });
+});
+
+describe("who may move an advance", () => {
+  const offer = { action: "offer", tx: TX, lenderAddress: LENDER, debt: "102" };
+  const offered = () => {
+    const data = empty();
+    const a = createRequest(data, ACCOUNT, "100", 1);
+    applyAction(data, a.id, offer, 2, as(LENDER_KEY));
+    return { data, a };
+  };
+
+  it("takes an offer only from the key of its lenderAddress", () => {
+    const data = empty();
+    const a = createRequest(data, ACCOUNT, "100", 1);
+    expect(refused(() => applyAction(data, a.id, offer, 2, as(STRANGER))).status).toBe(403);
+    expect(refused(() => applyAction(data, a.id, { ...offer, lenderAddress: SCRIPT_LENDER }, 2, as(LENDER_KEY))).status).toBe(403);
+    expect(a.status).toBe("requested");
+  });
+
+  it("lets only the offer's lender withdraw it", () => {
+    const { data, a } = offered();
+    expect(refused(() => applyAction(data, a.id, { action: "withdraw" }, 3, as(WORKER))).status).toBe(403);
+    expect(refused(() => applyAction(data, a.id, { action: "withdraw" }, 3, as(STRANGER))).status).toBe(403);
+    expect(a.status).toBe("offered");
+  });
+
+  it("lets only the worker cancel", () => {
+    const { data, a } = offered();
+    expect(refused(() => applyAction(data, a.id, { action: "cancel" }, 3, as(LENDER_KEY))).status).toBe(403);
+    expect(a.status).toBe("offered");
+  });
+
+  it("lets the worker or the lender mark it completed, no one else", () => {
+    const complete = { action: "complete", txHash: TX.txHash };
+    const first = offered();
+    expect(refused(() => applyAction(first.data, first.a.id, complete, 3, as(STRANGER))).status).toBe(403);
+    applyAction(first.data, first.a.id, complete, 3, as(LENDER_KEY));
+    expect(first.a.status).toBe("completed");
+    const second = offered();
+    applyAction(second.data, second.a.id, complete, 3, as(WORKER));
+    expect(second.a.status).toBe("completed");
   });
 });

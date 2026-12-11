@@ -3,10 +3,11 @@
 import Link from "next/link";
 import { type FormEvent, useEffect, useMemo, useState } from "react";
 
-import { listAccounts, listTreasuries, registerTreasury } from "@/lib/api";
+import { listAccounts, listTreasuries, registerTreasury, send } from "@/lib/api";
 import { asParams, type Chain, fetchParams } from "@/lib/chain";
 import { formatAda, formatAmount, formatTime, parseAmount, shorten } from "@/lib/format";
 import { useChain, useLoad } from "@/lib/hooks";
+import { signChange } from "@/lib/sign";
 import type { TreasuryDeploymentJson, TreasuryRecord } from "@/lib/types";
 import { type ConnectedWallet, useWallet } from "@/lib/wallet";
 
@@ -139,14 +140,17 @@ function CreateTreasury({ chain, wallet, onCreated }: { chain: Chain; wallet: Co
   async function createWallet(event: FormEvent) {
     event.preventDefault();
     if (!pending || !feeOk) return;
-    await create.run("Create the treasury", async ({ signing }) => {
+    await create.run("Create the treasury", async ({ signing, confirming }) => {
       const { built, deployment } = await chain.treasury.create(wallet.api, pending.settings, {
         maxFee: Math.round(feeAda * 1_000_000),
       });
+      // Listing the treasury is signed by the employer, before the transaction.
+      confirming();
+      const listing = await signChange(wallet, registerTreasury({ deployment, label, createTxHash: built.txHash }));
       signing(built);
       await built.sign();
       await built.submit();
-      await registerTreasury({ deployment, label, createTxHash: built.txHash });
+      await send(listing);
       savePending(wallet.keyHash, null);
       return built.txHash;
     });

@@ -11,9 +11,11 @@ import { ArrowUpRight, Check, DotsThree, Warning, X } from "./icons";
 // Transaction progress, the same everywhere: preparing, approve in the
 // wallet, submitted, confirmed (with an explorer link), or failed with the
 // reason and what to do next. `useTxFlow` wraps the app's `useTx` and adds
-// the step between building and signing, which the action reports.
+// the steps between building and signing, which the action reports: signing
+// a message that confirms a change to the app's records (when the action
+// makes one), then approving the transaction.
 
-export type TxStep = "building" | "wallet";
+export type TxStep = "building" | "message" | "wallet";
 
 /**
  * What an action passes to `signing` when the wallet is about to be asked:
@@ -22,7 +24,11 @@ export type TxStep = "building" | "wallet";
  */
 type Signing = (built?: { fee: bigint }, summary?: string) => void;
 
-export type TxAction = (ctx: { signing: Signing }) => Promise<string>;
+export type TxAction = (ctx: {
+  signing: Signing;
+  /** The wallet is about to be asked to sign a message (see lib/sign.ts). */
+  confirming: () => void;
+}) => Promise<string>;
 
 export type TxFlow = ReturnType<typeof useTxFlow>;
 
@@ -59,6 +65,7 @@ export function useTxFlow(onConfirmed?: () => void) {
             if (built) setFee(built.fee);
             if (rebuilt !== undefined) setSummary(rebuilt);
           },
+          confirming: () => setStep("message"),
         }),
       );
     },
@@ -93,8 +100,14 @@ function segmentIndex(state: TxState, step: TxStep): number {
 /** What to do after a failure, read from the error text. */
 export function nextStep(message: string): { text: string; faucet?: boolean } {
   const m = message.toLowerCase();
-  if (/(user|wallet).*(declin|reject|cancel|refus)|(declin|reject|cancel)ed by|code -?[23]\b/.test(m)) {
+  if (/(user|wallet).*(declin|reject|cancel|refus)|(declin|reject|cancel)ed by|declined to sign|code -?[23]\b/.test(m)) {
     return { text: "You declined in your wallet, so nothing was sent. Try again when you are ready." };
+  }
+  // A signed message the app's server refused (lib/server/signed.ts).
+  if (/signed message|wallet signature|payment key of your wallet|connect the wallet that|must be signed with/.test(m)) {
+    return {
+      text: "Adelanto did not accept the signed message. Check that the right wallet is connected and that your computer's clock is correct, then try again.",
+    };
   }
   // The ledger names a spent input first; the collateral errors that follow it
   // come from the same missing coin, so this is checked before low funds.
@@ -143,7 +156,9 @@ export function TxProgress({ flow, floating = false }: { flow: TxFlow; floating?
     state.phase === "working"
       ? step === "building"
         ? "Preparing the transaction"
-        : "Approve in your wallet"
+        : step === "message"
+          ? "Sign a message in your wallet"
+          : "Approve in your wallet"
       : state.phase === "submitted"
         ? "Submitted"
         : state.phase === "confirmed"
@@ -184,6 +199,12 @@ export function TxProgress({ flow, floating = false }: { flow: TxFlow; floating?
           );
         })}
       </div>
+      {state.phase === "working" && step === "message" && (
+        <p className="tx-note">
+          This confirms the change to Adelanto&apos;s records. It moves no funds and has no fee; the transaction comes
+          next.
+        </p>
+      )}
       {state.phase === "working" && step === "wallet" && (
         <p className="tx-note">
           Check the amounts in your wallet before you sign.

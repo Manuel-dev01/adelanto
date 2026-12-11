@@ -5,8 +5,8 @@ import path from "node:path";
 import type { AccountRecord, AdvanceRecord, OfferTx, TreasuryRecord } from "../types";
 
 // A small JSON store for what the chain does not index: the parameters of
-// registered Pay Accounts and treasuries, and advance requests with the lender's partially
-// signed transaction. Two backends, chosen by the environment only, never by a
+// registered Pay Accounts and treasuries, advance requests with the lender's partially
+// signed transaction, and the nonces of signed requests (see signed.ts). Two backends, chosen by the environment only, never by a
 // request:
 //   • Redis over its REST API (Upstash, e.g. from the Vercel Marketplace) when
 //     KV_REST_API_URL and KV_REST_API_TOKEN (or UPSTASH_REDIS_REST_URL and
@@ -24,10 +24,12 @@ type StoreData = {
   advances: Advance[];
   /** Treasuries created in this app; absent in files written before them. */
   treasuries?: Omit<TreasuryRecord, "source">[];
+  /** Nonces of signed requests already accepted, with when their message expires (ms). */
+  nonces?: Record<string, number>;
 };
 
 /** Caps that keep a public test store small. */
-export const LIMITS = { accounts: 500, advances: 2000, treasuries: 200 };
+export const LIMITS = { accounts: 500, advances: 2000, treasuries: 200, nonces: 10_000 };
 
 function dataDir(): string {
   const configured = (process.env.ADELANTO_DATA_DIR ?? "").trim();

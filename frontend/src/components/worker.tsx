@@ -3,9 +3,10 @@
 import type { Params } from "adelanto-off-chain";
 import { type FormEvent, type ReactNode, useEffect, useState } from "react";
 
-import { listAccounts, listAdvances, registerAccount } from "@/lib/api";
+import { listAccounts, listAdvances, registerAccount, send, type SignedChange } from "@/lib/api";
 import { type AccountView, type Chain, explorerTx, fetchAccount, fetchParams } from "@/lib/chain";
 import { errorMessage } from "@/lib/errors";
+import { signChange } from "@/lib/sign";
 import { formatAmount, formatBps, shorten } from "@/lib/format";
 import { useChain, useLoad, useNow } from "@/lib/hooks";
 import type { AccountParamsJson, AccountRecord, AdvanceRecord } from "@/lib/types";
@@ -143,9 +144,11 @@ function OpenAccount({
   const [registerError, setRegisterError] = useState<string | null>(null);
   const flow = useTxFlow(onOpened);
 
-  async function register(params: AccountParamsJson, txHash: string) {
+  // Listing the account is signed by its owner; `listing` is the signature
+  // asked for before the transaction, and a retry asks for a new one.
+  async function register(params: AccountParamsJson, txHash: string, listing?: SignedChange<AccountRecord>) {
     try {
-      await registerAccount({ params, label, openTxHash: txHash });
+      await send(listing ?? (await signChange(wallet, registerAccount({ params, label, openTxHash: txHash }))));
       setUnregistered(null);
       setRegisterError(null);
       onOpened();
@@ -157,13 +160,16 @@ function OpenAccount({
 
   async function open(event: FormEvent) {
     event.preventDefault();
-    await flow.run("Open Pay Account", async ({ signing }) => {
+    await flow.run("Open Pay Account", async ({ signing, confirming }) => {
       const { built, params } = await chain.adelanto.openAccount(wallet.api);
+      // The parameters are what employers and lenders need to find the account.
+      // Sign their listing first, so both wallet prompts come before anything is sent.
+      confirming();
+      const listing = await signChange(wallet, registerAccount({ params, label, openTxHash: built.txHash }));
       signing(built);
       await built.sign();
       await built.submit();
-      // The parameters are what employers and lenders need to find the account.
-      await register(params, built.txHash);
+      await register(params, built.txHash, listing);
       return built.txHash;
     });
   }

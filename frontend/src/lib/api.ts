@@ -1,3 +1,5 @@
+import type { RequestAuth } from "adelanto-off-chain";
+
 import type {
   AccountParamsJson,
   AccountRecord,
@@ -8,7 +10,9 @@ import type {
   TreasuryRecord,
 } from "./types";
 
-// Calls to this app's API routes, from the browser.
+// Calls to this app's API routes, from the browser. Reads are plain GETs; a
+// change to the records is described here (`Change`), signed with the wallet
+// of the party it belongs to (lib/sign.ts), then sent with `send`.
 
 async function call<T>(url: string, init?: RequestInit): Promise<T> {
   const response = await fetch(url, {
@@ -41,48 +45,84 @@ export async function listAccounts(owner?: string): Promise<AccountRecord[]> {
   return (await call<{ accounts: AccountRecord[] }>(`/api/accounts${query}`)).accounts;
 }
 
-export async function registerAccount(input: {
+/**
+ * A change to the app's records, as the wallet signs it and the route checks
+ * it: the action, the API path and the body (without `auth`), and how to read
+ * the answer.
+ */
+export type Change<T> = {
+  action: string;
+  path: string;
+  body: Record<string, unknown>;
+  read: (answer: unknown) => T;
+};
+
+/** A change with the wallet's signature over it, ready to send. */
+export type SignedChange<T> = Change<T> & { auth: RequestAuth };
+
+export async function send<T>({ path, body, auth, read }: SignedChange<T>): Promise<T> {
+  return read(await post<unknown>(path, { ...body, auth }));
+}
+
+/** List a Pay Account (signed by its owner). */
+export const registerAccount = (input: {
   params: AccountParamsJson;
   label?: string;
   openTxHash?: string;
-}): Promise<AccountRecord> {
-  return (await post<{ account: AccountRecord }>("/api/accounts", input)).account;
-}
+}): Change<AccountRecord> => ({
+  action: "register-account",
+  path: "/api/accounts",
+  body: input,
+  read: (answer) => (answer as { account: AccountRecord }).account,
+});
 
 export async function listTreasuries(employer?: string): Promise<TreasuryRecord[]> {
   const query = employer ? `?employer=${encodeURIComponent(employer)}` : "";
   return (await call<{ treasuries: TreasuryRecord[] }>(`/api/treasuries${query}`)).treasuries;
 }
 
-export async function registerTreasury(input: {
+/** List a treasury (signed by its employer). */
+export const registerTreasury = (input: {
   deployment: TreasuryDeploymentJson;
   label?: string;
   createTxHash?: string;
-}): Promise<TreasuryRecord> {
-  return (await post<{ treasury: TreasuryRecord }>("/api/treasuries", input)).treasury;
-}
+}): Change<TreasuryRecord> => ({
+  action: "register-treasury",
+  path: "/api/treasuries",
+  body: input,
+  read: (answer) => (answer as { treasury: TreasuryRecord }).treasury,
+});
 
 export async function listAdvances(accountId?: string): Promise<AdvanceRecord[]> {
   const query = accountId ? `?account=${encodeURIComponent(accountId)}` : "";
   return (await call<{ advances: AdvanceRecord[] }>(`/api/advances${query}`)).advances;
 }
 
-export async function requestAdvance(accountId: string, principal: bigint): Promise<AdvanceRecord> {
-  return (await post<{ advance: AdvanceRecord }>("/api/advances", { accountId, principal: principal.toString() }))
-    .advance;
-}
+const readAdvance = (answer: unknown) => (answer as { advance: AdvanceRecord }).advance;
+
+/** Ask for an advance on an account (signed by its owner). */
+export const requestAdvance = (accountId: string, principal: bigint): Change<AdvanceRecord> => ({
+  action: "request-advance",
+  path: "/api/advances",
+  body: { accountId, principal: principal.toString() },
+  read: readAdvance,
+});
 
 export async function getAdvance(id: string): Promise<{ advance: AdvanceRecord; offerTx: OfferTx | null }> {
   return call(`/api/advances/${encodeURIComponent(id)}`);
 }
 
-export async function advanceAction(
+/** Move an advance along (signed by the worker or the lender, as the move requires). */
+export const advanceAction = (
   id: string,
   body:
     | { action: "offer"; tx: unknown; lenderAddress: string; debt: string }
     | { action: "withdraw" }
     | { action: "complete"; txHash: string }
     | { action: "cancel" },
-): Promise<AdvanceRecord> {
-  return (await post<{ advance: AdvanceRecord }>(`/api/advances/${encodeURIComponent(id)}`, body)).advance;
-}
+): Change<AdvanceRecord> => ({
+  action: body.action,
+  path: `/api/advances/${encodeURIComponent(id)}`,
+  body,
+  read: readAdvance,
+});

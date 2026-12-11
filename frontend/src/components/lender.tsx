@@ -3,11 +3,12 @@
 import type { Params, Stream } from "adelanto-off-chain";
 import { useEffect, useMemo, useState } from "react";
 
-import { advanceAction, listAccounts, listAdvances } from "@/lib/api";
+import { advanceAction, listAccounts, listAdvances, send } from "@/lib/api";
 import { type AccountView, asParams, type Chain, explorerTx, fetchAllStreams, fetchParams } from "@/lib/chain";
 import { errorMessage } from "@/lib/errors";
 import { formatAmount, formatBps, formatTime, percentOf, shorten } from "@/lib/format";
 import { useChain, useLoad } from "@/lib/hooks";
+import { signChange } from "@/lib/sign";
 import type { AccountRecord, AdvanceRecord } from "@/lib/types";
 import { type ConnectedWallet, useWallet } from "@/lib/wallet";
 
@@ -255,7 +256,7 @@ function RequestRow({
   onChange: () => void;
 }) {
   const quote = useLoad(account ? () => chain.adelanto.quoteAdvance(asParams(account.params)) : null, [account?.id]);
-  const [stage, setStage] = useState<"idle" | "building" | "wallet" | "saving">("idle");
+  const [stage, setStage] = useState<"idle" | "building" | "wallet" | "message" | "saving">("idle");
   const [error, setError] = useState<string | null>(null);
   const principal = BigInt(request.principal);
   const debt = chain.offchain.advanceDebt(principal, params.feeBps);
@@ -273,13 +274,19 @@ function RequestRow({
       const { built, plan } = await chain.adelanto.advance(wallet.api, asParams(account.params), principal);
       setStage("wallet");
       await built.sign({ signers: wallet.api });
+      // Then sign the offer itself (a message, over the signed transaction) for the app.
+      setStage("message");
+      const offer = await signChange(
+        wallet,
+        advanceAction(request.id, {
+          action: "offer",
+          tx: built.toJSON(),
+          lenderAddress: wallet.address,
+          debt: plan.debt.toString(),
+        }),
+      );
       setStage("saving");
-      await advanceAction(request.id, {
-        action: "offer",
-        tx: built.toJSON(),
-        lenderAddress: wallet.address,
-        debt: plan.debt.toString(),
-      });
+      await send(offer);
       onChange();
     } catch (e) {
       setError(errorMessage(e));
@@ -293,7 +300,9 @@ function RequestRow({
       ? "Preparing the transaction…"
       : stage === "wallet"
         ? "Approve in your wallet…"
-        : stage === "saving"
+        : stage === "message"
+          ? "Sign the message in your wallet…"
+          : stage === "saving"
           ? "Sending the offer…"
           : `Fund and sign · ${formatAmount(principal)} tUSD`;
 
@@ -357,15 +366,20 @@ function OfferedRow({
   onChange: () => void;
 }) {
   const [error, setError] = useState<string | null>(null);
+  const [withdrawing, setWithdrawing] = useState(false);
   const mine = wallet !== null && request.offer?.lenderAddress === wallet.address;
 
   async function withdraw() {
+    if (!wallet) return;
     setError(null);
+    setWithdrawing(true);
     try {
-      await advanceAction(request.id, { action: "withdraw" });
+      await send(await signChange(wallet, advanceAction(request.id, { action: "withdraw" })));
       onChange();
     } catch (e) {
       setError(errorMessage(e));
+    } finally {
+      setWithdrawing(false);
     }
   }
 
@@ -381,8 +395,8 @@ function OfferedRow({
       {mine && (
         <span className="small">
           You signed first. Funds move as soon as the worker approves.{" "}
-          <button type="button" className="btn-link" onClick={withdraw}>
-            Withdraw offer
+          <button type="button" className="btn-link" onClick={withdraw} disabled={withdrawing}>
+            {withdrawing ? "Confirm in your wallet…" : "Withdraw offer"}
           </button>
         </span>
       )}
