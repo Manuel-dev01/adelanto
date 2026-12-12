@@ -70,11 +70,11 @@ just frontend   # the web app on http://localhost:3000, against preprod
 
 | Command | Time on a fresh clone | Success looks like |
 |---|---|---|
-| `just build` | about 7 minutes (installs dependencies) | `✓ Build complete` |
-| `just test` | about 5 minutes | `✓ All tests passed`: 103 Aiken tests, 123 off-chain tests (4 of them on the devnet), 149 frontend tests, and the devnet smoke test |
+| `just build` | 3 to 7 minutes (installs dependencies) | `✓ Build complete` |
+| `just test` | about 9 minutes | `✓ All tests passed`: 103 Aiken tests, 123 off-chain tests (4 of them on the devnet), 149 frontend tests, and the devnet smoke test |
 | `just frontend` | a couple of minutes the first time, while the app installs and compiles | Next.js serves http://localhost:3000 |
 
-`just test` fails if Yaci DevKit is missing, rather than skipping the end-to-end test. Run `CARDANO_INIT_REQUIRE_DEVNET= just test` to skip it on purpose. [docs/testing.md](docs/testing.md) shows how to run each suite on its own.
+**The first devnet run on a machine downloads Yaci DevKit's node components (about 2.6 GB) and can outlast the test's 150 s start-up wait.** If it does, run `just -f devnet/Justfile dev` once until the devnet is up, stop it with Ctrl-C and `just -f devnet/Justfile clean`, then run `just test` again ([docs/testing.md](docs/testing.md#devnet-end-to-end)). `just test` fails if Yaci DevKit is missing, rather than skipping the end-to-end test. Run `CARDANO_INIT_REQUIRE_DEVNET= just test` to skip it on purpose. [docs/testing.md](docs/testing.md) shows how to run each suite on its own.
 
 `just frontend` copies `frontend/.env.example` to `frontend/.env.local` on its first run, and the app works with that file as is. It talks to preprod through [Koios](https://koios.rest), which needs no key. You can set a `KOIOS_TOKEN` (for higher rate limits) or a `BLOCKFROST_PROJECT_ID` there, and either stays on the server. To use a [Demeter](https://demeter.run) Blockfrost port instead (free for this hackathon), set `BLOCKFROST_URL` to the port's endpoint and `BLOCKFROST_PROJECT_ID` to its API key. The CLI reads the same two variables from `off-chain/.env.local`.
 

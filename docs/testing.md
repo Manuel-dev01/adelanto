@@ -27,7 +27,7 @@ From the root, `just test` runs these steps in order ([`Justfile`](../Justfile))
 3. `test-on-chain`, `test-off-chain` and `test-frontend`;
 4. `test-integration`: the devnet end-to-end tests.
 
-A green run ends with `✓ All tests passed`. It takes about 5 minutes once dependencies are installed.
+A green run ends with `✓ All tests passed`. It takes about 9 minutes once dependencies are installed (measured on a fresh clone, Dec 12 2026: `just build` 3 min 21 s, then `just test` 8 min 23 s).
 
 The root `Justfile` sets `CARDANO_INIT_REQUIRE_DEVNET=1`, so `just test` **fails** if Yaci DevKit is missing instead of quietly skipping the end-to-end tests. To skip them on purpose, run:
 
