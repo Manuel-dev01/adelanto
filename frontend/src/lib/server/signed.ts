@@ -98,16 +98,25 @@ export async function verifySigned(
 
 /**
  * Record a nonce as used, dropping those whose message has expired anyway.
- * A message is single use whatever the outcome of its request.
+ * A message is single use whatever the outcome of its request. Nonces are
+ * kept per signing key, and each key may hold only LIMITS.noncesPerSigner
+ * live ones, so no single key can fill the global table (and lock every
+ * other user out) however many requests it signs.
  */
 export function spendNonce(data: StoreData, signer: Signer, now: number): void {
   const nonces = (data.nonces ??= {});
   for (const [nonce, expires] of Object.entries(nonces)) if (expires < now) delete nonces[nonce];
-  if (nonces[signer.nonce] !== undefined) {
+  const key = `${signer.keyHash}:${signer.nonce}`;
+  if (nonces[key] !== undefined) {
     throw new RequestError("This signed message was already used. Try again to sign a new one.", 401);
   }
+  const prefix = `${signer.keyHash}:`;
+  const live = Object.keys(nonces).filter((k) => k.startsWith(prefix)).length;
+  if (live >= LIMITS.noncesPerSigner) {
+    throw new RequestError("Too many signed changes from this wallet in the last few minutes. Wait a few minutes and try again.", 429);
+  }
   if (Object.keys(nonces).length >= LIMITS.nonces) throw new RequestError("The server is busy. Try again.", 503);
-  nonces[signer.nonce] = signer.expires;
+  nonces[key] = signer.expires;
 }
 
 /**

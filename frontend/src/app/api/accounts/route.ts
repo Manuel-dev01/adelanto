@@ -37,6 +37,9 @@ export function POST(request: Request) {
     const record = await update((data) => {
       const existing = data.accounts.find((a) => a.id === id);
       if (existing) return existing;
+      if (data.accounts.filter((a) => a.params.owner === params.value.owner).length >= LIMITS.accountsPerOwner) {
+        throw new RequestError(`A wallet can list at most ${LIMITS.accountsPerOwner} Pay Accounts here`, 429);
+      }
       if (data.accounts.length >= LIMITS.accounts) throw new RequestError("The registry is full", 507);
       const created = {
         id,

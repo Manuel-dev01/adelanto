@@ -9,7 +9,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { POST as advancePost } from "../../app/api/advances/[id]/route";
 import { readSigned, requireSigner, type Signer, spendNonce, verifySigned } from "./signed";
-import { read, RequestError, type StoreData, update } from "./store";
+import { LIMITS, read, RequestError, type StoreData, update } from "./store";
 
 // Real CIP-8 signatures from throwaway wallets, made here (no network).
 
@@ -112,7 +112,29 @@ describe("signed requests", () => {
     spendNonce(data, signer, NOW);
     expect(() => spendNonce(data, signer, NOW)).toThrow(/already used/);
     spendNonce(data, { ...signer, nonce: "22".repeat(16), expires: NOW + 5_000 }, NOW + 2_000);
-    expect(Object.keys(data.nonces!)).toEqual(["22".repeat(16)]);
+    expect(Object.keys(data.nonces!)).toEqual([`aa:${"22".repeat(16)}`]);
+  });
+
+  it("keeps nonces per key: one key cannot fill the table for everyone", () => {
+    const data: StoreData = { version: 1, accounts: [], advances: [] };
+    const nonce = (i: number) => i.toString(16).padStart(32, "0");
+    for (let i = 0; i < LIMITS.noncesPerSigner; i++) {
+      spendNonce(data, { keyHash: "aa", nonce: nonce(i), expires: NOW + 60_000 }, NOW);
+    }
+    const flood = (() => {
+      try {
+        spendNonce(data, { keyHash: "aa", nonce: nonce(999), expires: NOW + 60_000 }, NOW);
+      } catch (error) {
+        return error as RequestError;
+      }
+    })();
+    expect(flood?.status).toBe(429);
+    // Another key is unaffected, and the same nonce from another key is its own.
+    expect(() => spendNonce(data, { keyHash: "bb", nonce: nonce(0), expires: NOW + 60_000 }, NOW)).not.toThrow();
+    // Once the flood's messages expire, the key may sign again.
+    expect(() =>
+      spendNonce(data, { keyHash: "aa", nonce: nonce(1000), expires: NOW + 200_000 }, NOW + 120_000),
+    ).not.toThrow();
   });
 
   it("refuses a replayed request through the store", async () => {
@@ -169,5 +191,47 @@ describe("advance route", () => {
 
     expect((await call(worker)).status).toBe(200);
     expect((await read()).advances.find((a) => a.id === id)?.status).toBe("cancelled");
+  });
+
+  it("refuses a junk offer with 400, and leaves the request open to real lenders", async () => {
+    Object.assign(process.env, {
+      CARDANO_NETWORK: "preprod",
+      ADELANTO_SETTINGS_SEED_TX: "00".repeat(32),
+      ADELANTO_SETTINGS_SEED_INDEX: "0",
+      ADELANTO_SETTINGS_AUTH_KEY_HASH: "00".repeat(28),
+      ADELANTO_TUSD_UNIT: `${"07".repeat(28)}74555344`,
+    });
+    const accountId = "ef".repeat(28);
+    const id = "9d6f3f9e-2c1a-4b7e-9a51-0f2a3c4d5e6f";
+    await update((data) => {
+      data.accounts.push({
+        id: accountId,
+        label: "Test",
+        createdAt: 0,
+        params: {
+          owner: worker.keyHash,
+          seed: { txHash: "00".repeat(32), outputIndex: 1 },
+          settingsPolicyId: "00".repeat(28),
+          settingsTokenName: "",
+          vestingHash: "00".repeat(28),
+        },
+      });
+      data.advances.push({ id, accountId, principal: "100", status: "requested", createdAt: 0, updatedAt: 0 });
+    });
+    const target = `/api/advances/${id}`;
+    const body = {
+      action: "offer",
+      tx: { kind: "BuiltTx", version: 1, txHash: "00".repeat(32), built: {} },
+      lenderAddress: other.address,
+      debt: "102",
+    };
+    const auth = await other.sign({ action: "offer", target, body });
+    const response = await advancePost(
+      new Request(`http://localhost${target}`, { method: "POST", body: JSON.stringify({ ...body, auth }) }),
+      { params: Promise.resolve({ id }) },
+    );
+    expect(response.status).toBe(400);
+    expect(((await response.json()) as { error: string }).error).toMatch(/not a transaction/);
+    expect((await read()).advances.find((a) => a.id === id)?.status).toBe("requested");
   });
 });

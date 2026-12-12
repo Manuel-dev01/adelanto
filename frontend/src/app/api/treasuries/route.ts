@@ -44,6 +44,10 @@ export function POST(request: Request) {
       data.treasuries ??= [];
       const existing = data.treasuries.find((t) => t.id === id);
       if (existing) return existing;
+      const employer = deployment.value.employerKeyHash;
+      if (data.treasuries.filter((t) => t.deployment.employerKeyHash === employer).length >= LIMITS.treasuriesPerEmployer) {
+        throw new RequestError(`A wallet can list at most ${LIMITS.treasuriesPerEmployer} treasuries here`, 429);
+      }
       if (data.treasuries.length >= LIMITS.treasuries) throw new RequestError("The registry is full", 507);
       const created = {
         id,

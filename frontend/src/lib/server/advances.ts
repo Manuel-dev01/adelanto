@@ -1,5 +1,8 @@
-import type { AdvanceRecord, OfferTx } from "../types";
+import { accountScripts, type AccountParams, OfferError, verifyOffer } from "adelanto-off-chain";
+
+import type { AccountRecord, AdvanceRecord, OfferTx } from "../types";
 import { checkAmount, checkOfferTx, isAddress, isHex } from "../validate";
+import { publicConfig } from "./config";
 import { paymentKeyHash, requireSigner } from "./signed";
 import { type Advance, LIMITS, newId, RequestError, type StoreData } from "./store";
 
@@ -33,6 +36,16 @@ export function createRequest(data: StoreData, accountId: string, principal: unk
   if (!amount.ok) throw new RequestError(amount.error);
   if (data.advances.some((a) => a.accountId === accountId && OPEN.has(a.status))) {
     throw new RequestError("This account already has an open advance request", 409);
+  }
+  // Each account keeps a bounded history: the oldest cancelled requests make
+  // room, and an account full of other records cannot ask again.
+  const mine = data.advances.filter((a) => a.accountId === accountId);
+  if (mine.length >= LIMITS.advancesPerAccount) {
+    const oldest = mine.filter((a) => a.status === "cancelled").sort((a, b) => a.updatedAt - b.updatedAt)[0];
+    if (oldest === undefined) {
+      throw new RequestError("This account has too many advance records; ask the app's operator", 429);
+    }
+    data.advances.splice(data.advances.indexOf(oldest), 1);
   }
   if (data.advances.length >= LIMITS.advances) throw new RequestError("The registry is full", 507);
   const advance: Advance = {
@@ -81,6 +94,13 @@ export function applyAction(data: StoreData, id: string, body: unknown, now: num
       const debt = checkAmount(input.debt, "debt");
       if (!debt.ok) throw new RequestError(debt.error);
       if (debt.value < BigInt(advance.principal)) throw new RequestError("debt must be at least the principal");
+      const lenderKey = paymentKeyHash(input.lenderAddress);
+      const open = data.advances.filter(
+        (a) => a.status === "offered" && a.offer !== undefined && paymentKeyHash(a.offer.lenderAddress) === lenderKey,
+      );
+      if (open.length >= LIMITS.offersPerLender) {
+        throw new RequestError(`A lender can have at most ${LIMITS.offersPerLender} open offers`, 429);
+      }
       advance.status = "offered";
       advance.offer = {
         lenderAddress: input.lenderAddress,
@@ -119,4 +139,41 @@ export function applyAction(data: StoreData, id: string, body: unknown, now: num
   }
   advance.updatedAt = now;
   return advance;
+}
+
+/**
+ * Largest offer JSON taken: a real OpenAdvance (the account script, Settings
+ * and a few streams as reference inputs) is a few tens of kilobytes.
+ */
+export const MAX_OFFER_JSON = 200_000;
+
+/**
+ * Check an offer's transaction before it is stored, without the chain: it
+ * must read back as a transaction signed by the key of `lenderAddress`, keep
+ * this account's state with a lien for `debt` to that lender in tUSD, and pay
+ * the worker the request's principal (see adelanto-off-chain's verifyOffer).
+ * Anything else answers 400. Run before `applyAction`, which checks the rest.
+ */
+export async function checkOffer(advance: AdvanceRecord, account: AccountRecord, body: unknown): Promise<void> {
+  const input = (typeof body === "object" && body !== null ? body : {}) as Record<string, unknown>;
+  if (JSON.stringify(input.tx ?? null).length > MAX_OFFER_JSON) throw new RequestError("tx is too large");
+  if (!isAddress(input.lenderAddress)) throw new RequestError("lenderAddress must be a bech32 address");
+  const debt = checkAmount(input.debt, "debt");
+  if (!debt.ok) throw new RequestError(debt.error);
+  const config = publicConfig();
+  try {
+    await verifyOffer({
+      json: input.tx,
+      network: config.network,
+      account: accountScripts(account.params as AccountParams, config.networkId),
+      ownerKey: account.params.owner,
+      principal: BigInt(advance.principal),
+      debt: debt.value,
+      lenderAddress: input.lenderAddress,
+      asset: { policyId: config.tusdUnit.slice(0, 56), assetName: config.tusdUnit.slice(56) },
+    });
+  } catch (error) {
+    if (error instanceof OfferError) throw new RequestError(error.message);
+    throw new RequestError("The offer is not a transaction this app can read");
+  }
 }

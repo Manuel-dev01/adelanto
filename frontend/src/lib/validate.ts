@@ -115,8 +115,8 @@ export function checkAmount(value: unknown, what = "amount"): Checked<bigint> {
   return ok(amount);
 }
 
-/** Size limit of an offer transaction's JSON. */
-export const MAX_OFFER_BYTES = 600_000;
+/** Size limit of an offer transaction's JSON (the offer route's own cap, MAX_OFFER_JSON, is the same). */
+export const MAX_OFFER_BYTES = 200_000;
 
 /** A Mesh `BuiltTxJSON`, as `built.toJSON()` writes it. */
 export function checkOfferTx(value: unknown): Checked<OfferTx> {

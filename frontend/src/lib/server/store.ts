@@ -24,12 +24,30 @@ type StoreData = {
   advances: Advance[];
   /** Treasuries created in this app; absent in files written before them. */
   treasuries?: Omit<TreasuryRecord, "source">[];
-  /** Nonces of signed requests already accepted, with when their message expires (ms). */
+  /** Nonces of signed requests already accepted, keyed `<signer key hash>:<nonce>`, with when their message expires (ms). */
   nonces?: Record<string, number>;
 };
 
-/** Caps that keep a public test store small. */
-export const LIMITS = { accounts: 500, advances: 2000, treasuries: 200, nonces: 10_000 };
+/**
+ * Caps that keep a public test store small. The global ones are a last
+ * resort; the per-party ones keep a single key from filling them for everyone.
+ */
+export const LIMITS = {
+  accounts: 500,
+  advances: 2000,
+  treasuries: 200,
+  nonces: 10_000,
+  /** Live (unexpired) signed-request nonces per signing key. */
+  noncesPerSigner: 20,
+  /** Accounts registered per owner key. */
+  accountsPerOwner: 10,
+  /** Treasuries registered per employer key. */
+  treasuriesPerEmployer: 10,
+  /** Advance records kept per account (the oldest cancelled ones make room). */
+  advancesPerAccount: 50,
+  /** Open offers per lender key. */
+  offersPerLender: 10,
+};
 
 function dataDir(): string {
   const configured = (process.env.ADELANTO_DATA_DIR ?? "").trim();

@@ -3,7 +3,7 @@ import { pubKeyAddress, serializeAddressObj } from "@meshsdk/core";
 import { describe, expect, it } from "vitest";
 
 import { type Actor, applyAction, createRequest, publicAdvance } from "./advances";
-import { RequestError, type StoreData } from "./store";
+import { LIMITS, RequestError, type StoreData } from "./store";
 
 const ACCOUNT = "ab".repeat(28);
 // Key hashes of the account's owner (the worker), the lender and someone else.
@@ -120,5 +120,30 @@ describe("who may move an advance", () => {
     const second = offered();
     applyAction(second.data, second.a.id, complete, 3, as(WORKER));
     expect(second.a.status).toBe("completed");
+  });
+});
+
+describe("per-party caps", () => {
+  it("keeps an account's history bounded, dropping its oldest cancelled requests", () => {
+    const data = empty();
+    for (let i = 0; i < LIMITS.advancesPerAccount; i++) {
+      const a = createRequest(data, ACCOUNT, "100", i);
+      applyAction(data, a.id, { action: "cancel" }, i, as(WORKER));
+    }
+    const first = data.advances[0]!.id;
+    createRequest(data, ACCOUNT, "100", 1_000);
+    expect(data.advances).toHaveLength(LIMITS.advancesPerAccount);
+    expect(data.advances.some((a) => a.id === first)).toBe(false);
+  });
+
+  it("limits the open offers of one lender", () => {
+    const data = empty();
+    const offer = { action: "offer", tx: TX, lenderAddress: LENDER, debt: "102" };
+    for (let i = 0; i < LIMITS.offersPerLender; i++) {
+      const a = createRequest(data, `${i}`.padStart(56, "0"), "100", 1);
+      applyAction(data, a.id, offer, 2, as(LENDER_KEY));
+    }
+    const next = createRequest(data, "ff".repeat(28), "100", 1);
+    expect(refused(() => applyAction(data, next.id, offer, 2, as(LENDER_KEY))).status).toBe(429);
   });
 });
