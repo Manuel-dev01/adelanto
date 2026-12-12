@@ -202,6 +202,37 @@
   .road li { font-size: 21px; line-height: 1.38; color: var(--soft); padding: 12px 0; border-top: 1px solid var(--line); }
   .road li strong { color: var(--ink); font-weight: 600; }
 
+  /* Sources and new slides */
+  .src { font-size: 14px; color: var(--muted); margin-top: 14px; line-height: 1.4; }
+  .panel p.src { font-size: 14px; color: var(--muted); line-height: 1.4; }
+  .new3 { display: grid; grid-template-columns: 1fr 1.15fr 1fr; gap: 22px; }
+  .new3 .panel { padding: 26px 26px; }
+  .new3 .panel h3 { font-size: 24px; margin-bottom: 10px; }
+  .new3 .panel p { font-size: 18.5px; line-height: 1.42; }
+  .new3 .panel.us { border-color: var(--sky); }
+  .econ2 { display: grid; grid-template-columns: 1fr 1fr; gap: 22px; margin-top: 22px; }
+  .econ2 .panel { padding: 18px 24px; }
+  .econ2 .panel .num { font-size: 15px; margin-bottom: 6px; color: var(--sky); }
+  .econ2 .panel p { font-size: 18px; line-height: 1.4; }
+  .econ2 .panel p strong { color: var(--ink); }
+  .try { display: grid; grid-template-columns: 1.25fr 1fr; gap: 38px; }
+  .try ol.tl li { padding-bottom: 11px; font-size: 19px; }
+  .try .tx { font-size: 15px; }
+  .road li { font-size: 19px; padding: 9px 0; }
+
+  .econ h1 { margin-bottom: 20px; }
+  .econ .tile { padding: 18px 20px; }
+  .econ .tile .v { font-size: 40px; }
+  .econ .tile .k { font-size: 17px; margin-top: 8px; }
+  .econ .bar-wrap { margin-top: 16px; }
+  .econ .bar { height: 44px; }
+  .econ .econ2 { margin-top: 12px; }
+  .econ .econ2 .panel { padding: 14px 22px; }
+  .econ .src { margin-top: 10px; }
+  .biz table.rev td { padding: 10px 16px; }
+  .whatnew .note { margin-top: 18px; }
+  .whatnew .src { margin-top: 8px; }
+
   /* Closing */
   .close { justify-content: center; }
   .close .word { font-size: 96px; font-weight: 700; letter-spacing: -0.02em; line-height: 1; margin-bottom: 24px; }
@@ -230,12 +261,14 @@
     <div class="panel">
       <div class="num">Waiting</div>
       <h3>People wait weeks for pay they have already earned.</h3>
-      <p>Remote workers and contractors are often paid by monthly invoice, and often across borders.</p>
+      <p>Nearly 3 in 4 US private employers pay every two weeks or less often, and 85% of freelancers are paid late at least some of the time, often across borders.</p>
+      <p class="src">BLS, cited by the CFPB (Dec 2025) &middot; Remote, Contractor Management Report 2025</p>
     </div>
     <div class="panel">
       <div class="num">Expensive</div>
-      <h3>Getting it sooner means a payday-style advance.</h3>
-      <p>Those are expensive because the lender has to chase repayment.</p>
+      <h3>Getting it sooner costs a fee, every time.</h3>
+      <p>$3.49 per instant transfer at DailyPay, &pound;1.75 at Stream: 96.6% of what US workers pay for earned-wage access is fees to move pay they have already earned. Payday loans run near 400% APR.</p>
+      <p class="src">CFPB Data Spotlight, July 2024 &middot; CFPB on payday loans &middot; provider fee pages</p>
     </div>
   </div>
   <div class="foot"><span>Adelanto</span><span>2</span></div>
@@ -249,7 +282,7 @@
     <div class="panel">
       <div class="step">01</div>
       <h3>Pay streams second by second</h3>
-      <p>The employer streams pay in a stablecoin. The worker withdraws what they have earned at any time, paying only the network fee.</p>
+      <p>The employer streams pay in a stablecoin. The worker withdraws what they have earned at any time, paying only the network fee (about 0.7 ada, &asymp; $0.08).</p>
     </div>
     <div class="panel">
       <div class="step">02</div>
@@ -335,7 +368,33 @@
   <div class="foot"><span>Adelanto</span><span>4</span></div>
 </section>
 
-<!-- 5. Safety -->
+<!-- 5. What is new -->
+<section class="slide whatnew">
+  <p class="kicker">What is new</p>
+  <h1>Lending against pay streams exists.<br><span class="dim">Repaid first, in place, does not.</span></h1>
+  <div class="new3">
+    <div class="panel">
+      <div class="num" style="color:var(--muted)">Elsewhere</div>
+      <h3>The lender takes the stream</h3>
+      <p>On other chains, credit against streams hands the lender the whole stream or its NFT (Huma, 2023; Sablier, 2026). Superfluid streams can be cancelled at any time and lock no capital.</p>
+    </div>
+    <div class="panel us">
+      <div class="num" style="color:var(--sky)">Adelanto</div>
+      <h3>The lender is paid first, the worker keeps the rest</h3>
+      <p>A lien sits on the worker's Pay Account. Each withdrawal pays the lender first and the worker the rest, in the same transaction. The pay is locked in the library's vesting contract and cannot be taken back before its recovery time.</p>
+    </div>
+    <div class="panel">
+      <div class="num" style="color:var(--muted)">On Cardano</div>
+      <h3>Nothing like it live</h3>
+      <p>We found no live credit against streamed pay. It is built on the library's linear vesting, unmodified, with a script as the beneficiary: the authorization model the library is asking about.</p>
+    </div>
+  </div>
+  <p class="note"><strong>Incumbents need a payroll integration per employer to get repaid. Here the stream is the payroll and the lien is the deduction, with no payroll processor at all.</strong></p>
+  <p class="src">Sources: The Block (Feb 2023), Sablier blog (Mar 2026), Superfluid docs, Project Catalyst (Fund 15)</p>
+  <div class="foot"><span>Adelanto</span><span>5</span></div>
+</section>
+
+<!-- 6. Safety -->
 <section class="slide">
   <p class="kicker">Why the lender is safe</p>
   <h1>A lender that does not have to collect</h1>
@@ -354,11 +413,11 @@
       <p>Neither Adelanto nor the pre-release ContractsLibrary is audited yet.</p>
     </div>
   </div>
-  <div class="foot"><span>Adelanto</span><span>5</span></div>
+  <div class="foot"><span>Adelanto</span><span>6</span></div>
 </section>
 
-<!-- 6. Business model -->
-<section class="slide">
+<!-- 7. Business model -->
+<section class="slide biz">
   <p class="kicker">Business model</p>
   <h1 style="font-size:40px; margin-bottom:22px">Earned pay is free to withdraw.<br><span class="dim">Money is made on early pay and on payroll.</span></h1>
   <table class="rev">
@@ -379,7 +438,7 @@
       <tr>
         <td>Employer plan</td>
         <td>The employer</td>
-        <td>Payroll streaming, treasury and dashboard, priced per active worker per month. Workers get earned-wage access as a benefit.</td>
+        <td>Payroll streaming, treasury and dashboard, priced per active worker per month (for scale, Stream charges employers &pound;1.50&ndash;&pound;5). Workers get earned-wage access as a benefit.</td>
         <td><div class="st"><span class="chip plan">Plan</span><span class="status-note">The treasury and the streams it funds are live on preprod.</span></div></td>
       </tr>
       <tr>
@@ -390,11 +449,11 @@
       </tr>
     </tbody>
   </table>
-  <div class="foot"><span>Adelanto</span><span>6</span></div>
+  <div class="foot"><span>Adelanto</span><span>7</span></div>
 </section>
 
-<!-- 7. Unit economics -->
-<section class="slide">
+<!-- 8. Unit economics -->
+<section class="slide econ">
   <p class="kicker">Unit economics</p>
   <h1>One advance, end to end <span class="badge">Illustrative</span></h1>
   <div class="flow">
@@ -404,39 +463,50 @@
     <div class="arrow">&#8594;</div>
     <div class="tile hl"><div class="v">$306</div><div class="k">owed to the lender at a 2% fee</div></div>
     <div class="arrow">&#8594;</div>
-    <div class="tile"><div class="v">~10 days</div><div class="k">to repay, as the next ~$306 of pay vests</div></div>
+    <div class="tile"><div class="v">~9 days</div><div class="k">to repay, as the next $306 of pay vests</div></div>
   </div>
   <div class="bar-wrap">
     <div class="bar-cap">The next month of pay after the advance</div>
     <div class="bar"><div class="seg lend" style="width:30.6%">$306 to the lender</div><div class="seg work">$694 to the worker</div></div>
-    <div class="bar-axis"><span>day 0</span><span style="left:30.6%">~day 10: lien clears</span><span style="right:0">day 30</span></div>
+    <div class="bar-axis"><span>day 0</span><span style="left:30.6%">~day 9: lien clears</span><span style="right:0">day 30</span></div>
   </div>
-  <p class="note" style="margin-top:30px">Capital that turns over every ten days and earns 2% each time earns more than most lending, <strong>before losses and costs</strong>.</p>
-  <p class="note" style="margin-top:14px; font-size:18px; color:var(--muted)">The fee, the cap and the per-worker price are assumptions to test with the first employers, not results.</p>
-  <div class="foot"><span>Adelanto</span><span>7</span></div>
-</section>
-
-<!-- 8. Who it is for -->
-<section class="slide">
-  <p class="kicker">Who it is for first</p>
-  <h1>People already paid in stablecoins</h1>
-  <div class="who">
+  <div class="econ2">
     <div class="panel">
-      <div class="num" style="color:var(--sky)">Workers</div>
-      <h3>Remote workers and contractors</h3>
-      <p>Often paid across borders and by monthly invoice, they wait weeks for money they have already earned.</p>
+      <div class="num">For the worker</div>
+      <p>2% for about 9 days is <strong>~80% APR</strong> if repaid in one go: below the CFPB's own earned-wage-access example (109.5%) and payday loans (~400%). Withdrawing earned pay stays free.</p>
     </div>
     <div class="panel">
-      <div class="num" style="color:var(--sky)">Employers</div>
-      <h3>Teams that already hold stablecoins</h3>
-      <p>Streaming pay costs them nothing new, and their workers get earned-wage access as a benefit.</p>
+      <div class="num">For the lender</div>
+      <p><strong>~34% a year</strong> at 50% of capital lent and 0.3% losses; ~14% at a 1% fee. Cardano's best stablecoin lending pays 11.7% (Liqwid, USDM).</p>
     </div>
   </div>
-  <p class="note" style="margin-top:40px; font-size:23px">Earned pay is free to withdraw. <strong>An advance costs one flat fee</strong> (2% on preprod), repaid automatically from the next withdrawals.</p>
+  <p class="src">Assumes each month's pay is locked at the start, a 50% cap and the CFPB's 0.3% charge-off rate for employer-linked advances. CFPB Data Spotlight (Jul 2024); DefiLlama (Dec 12, 2026). The fee and the cap are assumptions to test with the first employers.</p>
   <div class="foot"><span>Adelanto</span><span>8</span></div>
 </section>
 
-<!-- 9. Proof: live on preprod -->
+<!-- 9. Who it is for -->
+<section class="slide">
+  <p class="kicker">Who it is for first</p>
+  <h1>Where pay is already in stablecoins</h1>
+  <div class="who">
+    <div class="panel">
+      <div class="num" style="color:var(--sky)">Workers</div>
+      <h3>Remote workers in Argentina and Nigeria</h3>
+      <p>93% of Argentine remote workers on Deel are paid in dollars, with stablecoins ahead of pesos. Nigeria ranks 6th in the world for crypto adoption.</p>
+      <p class="src">iProUP, Deel data (Sep 2026) &middot; Chainalysis (Sep 2025)</p>
+    </div>
+    <div class="panel">
+      <div class="num" style="color:var(--sky)">Employers</div>
+      <h3>Teams that already pay in stablecoins</h3>
+      <p>On Cardano, USDCx is 64% of stablecoin supply, and treasury-funded teams are paid in it. Streaming pay costs them nothing new.</p>
+      <p class="src">DefiLlama (Dec 12, 2026)</p>
+    </div>
+  </div>
+  <p class="note" style="margin-top:30px; font-size:22px">For scale: US workers drew <strong>$31.9B</strong> of earned-wage access in 2022, about 10 million people (CFPB). Earned pay is free to withdraw here; <strong>an advance costs one flat fee</strong> (2% on preprod).</p>
+  <div class="foot"><span>Adelanto</span><span>9</span></div>
+</section>
+
+<!-- 10. Proof: live on preprod -->
 <section class="slide">
   <p class="kicker">Proof it works</p>
   <h1>A real advance, end to end, on preprod</h1>
@@ -456,39 +526,60 @@
       <p class="small">An earlier command-line run on preprod: a 200 tUSD advance repaid as 204, and the 1,000 tUSD stream paid out exactly 1,000. Every transaction is linked in the repository README.</p>
     </div>
   </div>
-  <div class="foot"><span>Adelanto</span><span>9</span></div>
+  <div class="foot"><span>Adelanto</span><span>10</span></div>
 </section>
 
-<!-- 10. Tested -->
+<!-- 11. Try it -->
+<section class="slide">
+  <p class="kicker">Try it yourself</p>
+  <h1>One Lace wallet, ten minutes, no command line</h1>
+  <div class="try">
+    <ol class="tl">
+      <li>Open <strong>adelanto-sandy.vercel.app/try</strong> with Lace on preprod.</li>
+      <li><strong>Get test money</strong> from the app's demo wallet.<br><a class="tx" href="https://preprod.cardanoscan.io/transaction/877cedf67d22a1fb5ffc5f200aeb8344d5e67886a143f16b0048c86c0126bb55">877cedf6&#8230;</a></li>
+      <li>Open a Pay Account, then <strong>start a demo pay stream</strong>: the demo wallet plays the employer.<br><a class="tx" href="https://preprod.cardanoscan.io/transaction/66a896a1b79eab33ed435a0ed01ed0b8d147781f714d35e8cddf708b6348610f">66a896a1&#8230;</a></li>
+      <li>Ask for an advance and <strong>ask the demo lender</strong>; approve it in Lace.<br><a class="tx" href="https://preprod.cardanoscan.io/transaction/a91942cc43030d89e6d515fa75598eeca1e96752bd2818d63aceeb1ca1597189">a91942cc&#8230;</a></li>
+      <li><strong>Withdraw:</strong> 102 tUSD to the lender first, 198 to the worker, lien cleared.<br><a class="tx" href="https://preprod.cardanoscan.io/transaction/4673d52ee296dd65bbccdafa8ff0e56b6eff0b4e0d88121354c91a053a6ab518">4673d52e&#8230;</a></li>
+    </ol>
+    <div class="sum">
+      <div class="eq">100 + 2%<br>= <span>102</span></div>
+      <p>The same flow on the hosted app, driven end to end on preprod on Dec 12.</p>
+      <p class="small">Test money only. Each demo action is wallet-signed and capped per wallet and per day; the demo wallet's key stays on the server.</p>
+    </div>
+  </div>
+  <div class="foot"><span>Adelanto</span><span>11</span></div>
+</section>
+
+<!-- 12. Tested -->
 <section class="slide">
   <p class="kicker">Proof it works</p>
   <h1>Tested against its own specification</h1>
   <div class="grid2">
     <div class="panel">
-      <div class="v">24 + 28</div>
+      <div class="v">26 + 29</div>
       <h3>Cases the spec must accept and reject</h3>
-      <p>Every one is an on-chain Aiken test, including claims that try to slip out of a lien.</p>
+      <p>Every one is an on-chain Aiken test; claims under a lien also run the library's vesting validator and the withdraw-0.</p>
     </div>
     <div class="panel">
-      <div class="v">Fuzzed</div>
-      <h3>Properties of the accounting rules</h3>
-      <p>The lender is never paid more than the debt, the worker's share is never negative, collateral only falls with time, the fee rounds up.</p>
+      <div class="v">9 properties</div>
+      <h3>Fuzzed, on whole transactions</h3>
+      <p>Routed claims accepted, one unit short rejected, an advance at the limit accepted and one over rejected; 1,000 samples each.</p>
     </div>
     <div class="panel">
       <div class="v">Devnet</div>
       <h3>End-to-end on a local Yaci chain</h3>
-      <p>The whole lifecycle, and the employer treasury including the spends it must refuse, run inside <span class="mono">just test</span>.</p>
+      <p>The whole lifecycle and the treasury run inside <span class="mono">just test</span>, and the node itself rejects hand-built claims that bypass the lien.</p>
     </div>
     <div class="panel">
       <div class="v">Preprod</div>
       <h3>Deployed and recorded</h3>
-      <p>Scripts and parameters are in <span class="mono">deployments/preprod.json</span>; every demo transaction is linked in the README.</p>
+      <p>Scripts and parameters are in <span class="mono">deployments/preprod.json</span>, and a test checks every fresh build against them. CI runs on every push.</p>
     </div>
   </div>
-  <div class="foot"><span>Adelanto</span><span>10</span></div>
+  <div class="foot"><span>Adelanto</span><span>12</span></div>
 </section>
 
-<!-- 11. Built with -->
+<!-- 13. Built with -->
 <section class="slide">
   <p class="kicker">Built with</p>
   <h1>Cardano developer tools, used as intended</h1>
@@ -518,10 +609,10 @@
       <p>Preprod access through Koios with no key, or a Demeter Blockfrost port.</p>
     </div>
   </div>
-  <div class="foot"><span>Adelanto</span><span>11</span></div>
+  <div class="foot"><span>Adelanto</span><span>13</span></div>
 </section>
 
-<!-- 12. Roadmap -->
+<!-- 14. Roadmap -->
 <section class="slide">
   <p class="kicker">Roadmap</p>
   <h1>What is limited today, and what comes next</h1>
@@ -531,8 +622,8 @@
       <ul>
         <li><strong>Employer trust:</strong> after a stream's recovery time the employer can take back unclaimed pay, so lenders vet employers.</li>
         <li><strong>One advance at a time</strong> per account, repaid only through withdrawals.</li>
-        <li><strong>Test asset:</strong> streams use tUSD, a test token.</li>
-        <li><strong>App server:</strong> every change is wallet-signed (CIP-8), but the server does not read the chain; the transaction is the truth.</li>
+        <li><strong>Test asset:</strong> streams use tUSD on preprod. The stream asset is a Settings parameter: on mainnet it becomes USDCx, with no code change.</li>
+        <li><strong>Regulation:</strong> withdrawing earned pay is earned-wage access, which US and UK regulators treat as not credit. An advance on unearned pay is credit, so lenders hold the licence; the lien is non-recourse, repaid only from the stream.</li>
       </ul>
     </div>
     <div class="next">
@@ -545,16 +636,17 @@
       </ul>
     </div>
   </div>
-  <div class="foot"><span>Adelanto</span><span>12</span></div>
+  <div class="foot"><span>Adelanto</span><span>14</span></div>
 </section>
 
-<!-- 13. Closing -->
+<!-- 15. Closing -->
 <section class="slide close">
   <div class="rule"></div>
   <div class="word">Adelanto</div>
   <p class="tag">Your pay, the moment you earn it, and an advance when you need it sooner.</p>
   <p class="repo"><a href="https://github.com/Manuel-dev01/adelanto">github.com/Manuel-dev01/adelanto</a></p>
-  <p class="run">Run it: <code>just build</code> &nbsp;<code>just test</code> &nbsp;<code>just frontend</code> &nbsp;with a CIP-30 wallet on preprod</p>
+  <p class="run">Try it: <a href="https://adelanto-sandy.vercel.app/try">adelanto-sandy.vercel.app/try</a> with one Lace wallet on preprod</p>
+  <p class="run">Run it: <code>just build</code> &nbsp;<code>just test</code> &nbsp;<code>just frontend</code></p>
   <p class="team" style="margin-top:40px">Olamiye Emmanuel &middot; GitHub Manuel-dev01</p>
 </section>
 
