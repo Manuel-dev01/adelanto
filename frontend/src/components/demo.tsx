@@ -13,7 +13,6 @@ import { signChange } from "@/lib/sign";
 import type { AccountRecord } from "@/lib/types";
 import { useWallet } from "@/lib/wallet";
 
-import "./demo.css";
 import { ArrowRight, ArrowUpRight, HandCoins, Lightning, WaveSine } from "./icons";
 import { TxProgress, useTxFlow } from "./tx";
 import { Badge, ErrorLine, Notice, PageHead } from "./ui";
