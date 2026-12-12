@@ -18,11 +18,11 @@ Prerequisites: [`just`](https://just.systems), [Aiken](https://aiken-lang.org) 1
 
 ```bash
 just build      # on-chain (writes blueprint/plutus.json), off-chain, frontend
-just test       # Aiken tests, off-chain and frontend tests, then the full lifecycle on a local Yaci devnet
+just test       # library pins, Aiken tests, off-chain and frontend tests, then the full lifecycle on a local Yaci devnet
 just frontend   # the web app on http://localhost:3000, against preprod
 ```
 
-`just frontend` copies `frontend/.env.example` to `frontend/.env.local` on its first run. The first start installs and compiles the app, which takes a couple of minutes; on a fresh clone `just build` takes about 7 minutes and `just test` about 5. It works as is: it talks to preprod through [Koios](https://koios.rest), which needs no key. A `KOIOS_TOKEN` (higher rate limits) or a `BLOCKFROST_PROJECT_ID` can be set there; either stays on the server. To use a [Demeter](https://demeter.run) Blockfrost port instead (free for this hackathon), set `BLOCKFROST_URL` to the port's endpoint and `BLOCKFROST_PROJECT_ID` to its API key. The CLI reads the same two variables from `off-chain/.env.local`.
+`just frontend` copies `frontend/.env.example` to `frontend/.env.local` on its first run. The first start installs and compiles the app, which takes a couple of minutes; on a fresh clone `just build` takes about 7 minutes and `just test` about 5. `just test` fails if Yaci DevKit is missing rather than skipping the end-to-end test; `CARDANO_INIT_REQUIRE_DEVNET= just test` skips it on purpose. It works as is: it talks to preprod through [Koios](https://koios.rest), which needs no key. A `KOIOS_TOKEN` (higher rate limits) or a `BLOCKFROST_PROJECT_ID` can be set there; either stays on the server. To use a [Demeter](https://demeter.run) Blockfrost port instead (free for this hackathon), set `BLOCKFROST_URL` to the port's endpoint and `BLOCKFROST_PROJECT_ID` to its API key. The CLI reads the same two variables from `off-chain/.env.local`.
 
 **Hosting.** The hosted app is this same frontend on Vercel, reading preprod through Koios with no key. Server instances there share no disk, so the account registry and advance hand-offs live in Redis (Upstash, set through `KV_REST_API_URL` and `KV_REST_API_TOKEN`); locally they stay in a JSON file. Vercel cannot run Aiken, so the app is built locally from a clean clone and uploaded prebuilt: `just build`, then from the repo root `vercel build --prod` and `vercel deploy --prebuilt --prod`, after `vercel link` in `frontend/` and copying its `.vercel/` folder to the repo root with `"rootDirectory": "frontend"` in its `project.json` settings.
 
@@ -53,6 +53,21 @@ just -f off-chain/Justfile treasury-status
 ```
 
 With a local devnet running (`just -f devnet/Justfile dev`) the CLI uses it instead and funds every wallet from its faucet.
+
+## Try it with one wallet
+
+On the hosted app, **https://adelanto-sandy.vercel.app/try** walks through the whole protocol with one fresh Lace wallet and no command line, in about ten minutes. A demo wallet held by the app's server plays the employer and the lender, with test money only:
+
+1. Install [Lace](https://www.lace.io) and switch it to the Preprod network.
+2. Connect, and press **Get test money**: the demo wallet sends 1,000 tUSD and 25 tADA (once a day per wallet).
+3. Set collateral in Lace (5 tADA), which it needs to sign script transactions.
+4. Open a Pay Account on the Worker page.
+5. Press **Start a demo pay stream**: the demo wallet streams 300 tUSD over 30 minutes to the account, as an employer would, and you watch it arrive.
+6. Withdraw what has been earned.
+7. Ask for an advance and press **Ask the demo lender**: it funds the request as a lender would (up to 300 tUSD), and you approve it.
+8. Withdraw again: the lender is repaid first, in the same transaction, and the rest comes to you.
+
+Each demo action is once per wallet or account per day, with a daily cap across everyone (`ADELANTO_FAUCET_DAILY_CAP`, default 40). The demo wallet is set with `ADELANTO_FAUCET_MNEMONIC` on the server only (see `frontend/.env.example`); without it these buttons do not appear and the app behaves as before. Repayments of demo advances go back to the demo wallet. Locally, the same works with `just frontend` once a funded test wallet is set there.
 
 ---
 
@@ -86,7 +101,7 @@ The full protocol, with every transaction shape, is in [`spec/adelanto.md`](spec
 | [`devnet/`](devnet) | Yaci DevKit | The local chain the end-to-end test runs on |
 | [`spec/`](spec) | Markdown | The protocol specification the code is checked against |
 
-The components meet only through `blueprint/plutus.json`, the root `.env`, and (for the frontend) the off-chain package's public API. See [`AGENTS.md`](AGENTS.md).
+The components meet only through `blueprint/plutus.json`, the root `.env`, and (for the frontend) the off-chain package's public API. The frontend is the one exception to the template's "blueprint and `.env` only" rule: it imports the built `adelanto-off-chain` package, so the browser and the CLI build transactions with the same code, the code the devnet test runs. See [`AGENTS.md`](AGENTS.md).
 
 ---
 
@@ -94,29 +109,39 @@ The components meet only through `blueprint/plutus.json`, the root `.env`, and (
 
 **cardano-init.** The first commit is the untouched project from `cardano-init` (Aiken + MeshJS + Yaci DevKit, with the contracts-library option). Adelanto replaced the generated gift-card example, kept the build and test orchestration, the blueprint and `.env` seams and the devnet end-to-end harness, and added the frontend as one more component with its own `build`, `test` and `clean`.
 
-**ContractsLibrary** (`contracts-library-aiken` v0.2.0 and `@contracts-library/meshjs` v0.2.0, pinned together):
+**ContractsLibrary** (`contracts-library-aiken` v0.2.0 and `@contracts-library/meshjs` v0.2.0, pinned together; `just check-versions`, the first step of `just test`, fails if the Aiken and npm pins ever differ):
 
 | Library part | How Adelanto uses it |
 |---|---|
-| Linear vesting, **Use** | Every pay stream is the library's vesting contract, unchanged: its schedule, its claim and its locker recovery. Streams are created with `lockParts` and claimed with `claimParts`. |
+| Linear vesting, **Use** | Every pay stream is the library's vesting contract, unchanged: its schedule, its claim and its locker recovery. Streams are created with `lockParts` and claimed with `claimParts`. The deployment uses the library's published `linear_vesting` script at its published hash; [`off-chain/src/deployment.test.ts`](off-chain/src/deployment.test.ts) checks that, and that a fresh build still gives every deployed hash and id. |
 | Linear vesting, **Compose** | `pay_account` values collateral with `linear.vested_quantity` and `bundle_well_formed`, so an advance is measured exactly as the vesting contract will release it. |
 | Authorization model, **Compose** | The stream's beneficiary is a script; `pay_account` authorizes claims with a withdraw-0 (`withdraw_zero.accept_registration`, `registerWithdrawalScript`) and routes the money. |
 | Settings, **Use** and **Compose** | Parameters (paused, max advance, fee, stream asset) live in a Settings instance, launched and changed with `launchParts`, `proposeParts` and `applyParts`, and read on-chain with `settings/utils.get_settings_datum`. |
 | Smart wallet, **Use** | The employer treasury ([`spec/treasury.md`](spec/treasury.md)): `smart_wallet` with `full_recipient_allow_list` (vesting address only), `recipient_datum_check` (stream datum, employer as locker) and `fee_cap`; members in a second Settings instance. A treasury spend plus `lockParts` funds a stream in one transaction. |
 
+**Library candidate issues this touches.** Adelanto is one data point for several of the library's open exploration issues:
+
+- [#39 Streaming Payments / Payroll](https://github.com/input-output-hk/contracts-library/issues/39) asks whether payroll is a distinct contract or a configuration of linear vesting. Here it is a configuration: every pay stream is the library's linear vesting, unmodified, with a script as beneficiary, and a partial withdrawal is the library's claim with its continuation.
+- [#35 Lending](https://github.com/input-output-hk/contracts-library/issues/35): a narrow, peer-to-peer case. The collateral is unvested pay, valued with `linear.vested_quantity` and capped by what each stream actually holds (spec I9). Debt and collateral are the same asset, so no price oracle is needed, and repayment is routed by the beneficiary script instead of a liquidation.
+- [#42 Emergency Pause / Circuit-Breaker](https://github.com/input-output-hk/contracts-library/issues/42): `paused` in Settings, read as a reference input, blocks new advances only. Claims never read Settings, so a pause cannot trap pay (spec I1).
+- [#11 Pluggable authorization credential](https://github.com/input-output-hk/contracts-library/issues/11): the Pay Account is a script credential standing in for the worker's key as the stream's beneficiary, satisfied with withdraw-0; the treasury is the smart wallet with three of its withdrawal scripts. [`FEEDBACK.md`](FEEDBACK.md) has measured costs of the withdraw-0 path on preprod.
+
 ---
 
 ## Security
 
-The spec lists the invariants (§6), the threat model and the assumptions (§7), what must be accepted (C1–C24) and what must be rejected (R1–R28). Every item is a test:
+The spec lists the invariants (§6), the threat model and the assumptions (§7), what must be accepted (C1–C26) and what must be rejected (R1–R29), and properties checked on generated transactions (P1–P9). Every item is a test:
 
 | Where | What |
 |---|---|
 | [`on-chain/validators/pay_account.test.ak`](on-chain/validators/pay_account.test.ak) | Open, publish, withdraw and claims without a lien (C1–C9, R1–R8), and a claim composed with the library vesting validator |
-| [`on-chain/validators/advance.test.ak`](on-chain/validators/advance.test.ak) | Routed claims and advances (C10–C23, R9–R23) |
-| [`on-chain/validators/escape.test.ak`](on-chain/validators/escape.test.ak) | Claims that try to slip out of a lien or take the worker's pay (C24, R24–R28) |
-| [`on-chain/lib/adelanto/rules.test.ak`](on-chain/lib/adelanto/rules.test.ak) | Fuzzed properties: the lender is never paid more than the debt, the worker's share is never negative, collateral only falls with time, the fee rounds up |
+| [`on-chain/validators/advance.test.ak`](on-chain/validators/advance.test.ak) | Routed claims and advances (C10–C23, R9–R23), including payments to the right key under someone else's stake credential. The lien-claim controls run the library vesting validator and the withdraw-0 on the same transaction as `spend` |
+| [`on-chain/validators/escape.test.ak`](on-chain/validators/escape.test.ak) | Claims that try to slip out of a lien or take the worker's pay (C24–C26, R24–R29) |
+| [`on-chain/validators/properties.test.ak`](on-chain/validators/properties.test.ak) | Properties on generated transactions run through all three scripts: a routed claim is accepted, one unit short is rejected, an advance at the limit is accepted and one over is rejected (P5–P8). `just -f on-chain/Justfile pbt` runs them at 1,000 samples |
+| [`on-chain/lib/adelanto/rules.test.ak`](on-chain/lib/adelanto/rules.test.ak) | Fuzzed properties: the lender is never paid more than the debt, the worker's share is never negative, collateral only falls with time, the fee rounds up, debt stays within collateral (P1–P4, P9) |
 | [`off-chain/src/adelanto/adelanto.integration.test.ts`](off-chain/src/adelanto/adelanto.integration.test.ts) | The whole lifecycle on a Yaci devnet, inside `just test` |
+| [`off-chain/src/adelanto/attack.integration.test.ts`](off-chain/src/adelanto/attack.integration.test.ts) | On a Yaci devnet, two hand-built claims that bypass the off-chain checks (one against a forged state with no lien, one where the lender drops the worker's share) are submitted, and the node itself rejects both with a script failure; the honest claim built the same way is accepted |
+| [`off-chain/src/deployment.test.ts`](off-chain/src/deployment.test.ts) | A fresh build gives exactly the hashes and ids deployed on preprod (`deployments/preprod.json`) |
 | [`off-chain/src/adelanto/treasury.integration.test.ts`](off-chain/src/adelanto/treasury.integration.test.ts) | The treasury on a Yaci devnet: a stream funded from it, a payout elsewhere and a stream with another locker refused, a claim from the funded stream |
 
 An adversarial review of the validator, done separately from the code it reviewed, found three ways around the lien before the final deployment: re-locking released pay in a new stream, hiding it in a decoy stream spent in the same claim, and a lender-triggered claim keeping assets other than the lien asset. Each was proved with a failing test and fixed (R23–R28); [`FEEDBACK.md`](FEEDBACK.md) has the story.
@@ -155,6 +180,19 @@ Settings: advances limited to 50% of unvested pay, a 2% fee, not paused, and a o
 | Claim, triggered by the lender | 798 released: 83 to the lender, 715 to the worker; the lien clears | [`61cbed82…`](https://preprod.cardanoscan.io/transaction/61cbed824a7c195520b0bdc473df8b9c8b7a7eac8292d5e536e9fbfbaed93e6e) |
 
 The stream paid out exactly 1,000 tUSD (81 + 121 + 798); the lender lent 200 and got back 204.
+
+**Through the web app**
+
+A second run on Dec 11, with the worker in Lace through the web app (Pay Account `e503843fd6dbadc0544e54d3ae2be0bfcaee677163bb0d1263706ce4`). The streams came from the demo employer's key and the advance was funded by the demo lender.
+
+| Step | What happened | Transaction |
+|---|---|---|
+| Open the Pay Account | The worker opens it from the Worker page in Lace | [`8443cc20…`](https://preprod.cardanoscan.io/transaction/8443cc20fee9dd9ed4c2103f9fc9ca6b4bc5033355559ce2bfc92035cd051353) |
+| Stream pay | 500 tUSD over 1 hour | [`ba2614e0…`](https://preprod.cardanoscan.io/transaction/ba2614e0ee0387c78da72b5e8de06a7348e5b6996c1be7e8a60a7700e3b4cf4b) |
+| Withdraw, no advance | 491 tUSD to the worker (9 still to vest) | [`9fa895aa…`](https://preprod.cardanoscan.io/transaction/9fa895aa4fd54485fcd524e345673f6397265aa725026974ab2edaf3797c29b4) |
+| Stream pay | 1,000 tUSD over 2 hours | [`42b40508…`](https://preprod.cardanoscan.io/transaction/42b405081822f0a0817f53b7e3f83166d197b0b71972e80c1958f4e52b17349a) |
+| Advance | The worker asks for 150 tUSD; the lender signs the offer and the worker approves it in Lace. 150 tUSD to the worker, lien of 153 | [`6b76f8a4…`](https://preprod.cardanoscan.io/transaction/6b76f8a4f041c7a1f0f222413e649748ed810b534aa8c1ee0c524794dfb641d8) |
+| Withdraw, routed | 569 released from both streams (560 + 9): 153 to the lender, 416 to the worker; the lien clears | [`7dcf3859…`](https://preprod.cardanoscan.io/transaction/7dcf3859b7fe579aa4720308a4e45e9e7a08ac11e3cef36bd9c774a02ed72e4a) |
 
 **The employer treasury** ([`spec/treasury.md`](spec/treasury.md))
 
@@ -197,7 +235,7 @@ The project was built with Claude Code as a pair programmer, working from the `A
 
 ## Business model
 
-Earned pay is free to withdraw: a worker pays only the network fee. Money is made where a worker asks for money *before* it is earned, and from the employers who run payroll on it.
+Earned pay is free to withdraw: Adelanto charges nothing, and the worker pays the network fee, 0.62–0.69 tADA per withdrawal on preprod. While an advance is being repaid, each withdrawal that repays the lender also funds the ledger's minimum ada for the repayment output (1.31 ada in the demo withdrawals), and that ada goes to the lender with the repayment. Money is made where a worker asks for money *before* it is earned, and from the employers who run payroll on it.
 
 **Who pays, and for what**
 
@@ -205,7 +243,7 @@ Earned pay is free to withdraw: a worker pays only the network fee. Money is mad
 |---|---|---|---|
 | Advance fee | The worker, only when they take an advance | A flat fee on each advance, set in Settings (2% on preprod). It is added to the lien and repaid automatically from the worker's next withdrawals, before the worker is paid. | **Live in the contracts.** Today the whole fee goes to the lender. |
 | Lending book | — (Adelanto as the first lender) | Adelanto funds advances from its own capital and earns the fee. An advance is repaid from pay that is already streaming, usually within one pay period, so the same capital can be lent many times a year. | Operational; the lender flow runs on preprod. |
-| Employer plan | The employer | Payroll streaming, the payroll treasury and the dashboard, priced per active worker per month. Workers get earned-wage access as a benefit at no cost to the employer. | Product plan; the treasury and the streams it funds are live on preprod. |
+| Employer plan | The employer | Payroll streaming, the payroll treasury and the dashboard, priced per active worker per month. Earned-wage access comes with the plan: the employer pays nothing extra per withdrawal or advance. | Product plan; the treasury and the streams it funds are live on preprod. |
 | Protocol share | Lenders | Once outside lenders join, a share of each advance fee goes to the protocol. This needs one more parameter in Settings and one more output check in `pay_account`. | Roadmap. |
 
 **Why the risk is low enough to price cheaply.** A payday lender has to collect. Adelanto does not: repayment comes first out of the worker's next withdrawals, and the chain enforces that order. An advance is capped at a share of pay that is already locked in the stream (50% on preprod), and streams the worker funds themselves do not count. What remains is the employer's ability to take back pay nobody has withdrawn once the stream's recovery time has passed. Lenders price that by vetting the employers whose streams they lend against ([Limitations](#limitations-and-roadmap)).
@@ -220,7 +258,8 @@ Earned pay is free to withdraw: a worker pays only the network fee. Money is mad
 - **One advance at a time** per account, repaid only through claims.
 - **Test asset.** The demo stream asset is a test token; with ada as the stream asset, a debt's value would move with ada.
 - **Frontend store.** The account and treasury registries and the advance hand-off are kept by the app's server. Each change is signed with the wallet of the party it belongs to (CIP-30 `signData`, CIP-8): a short message naming the action, the API path, a hash of the request, the time and a one-time nonce, which the server checks. The server does not read the chain itself: a "completed" record is the worker's or the lender's word, and the transaction on chain is the truth.
-- **Offers and requests.** An offer is checked by the server without reading the chain: it must be a lender-signed advance transaction for that account, principal and debt, at most 200 KB. Whether its inputs are still unspent is checked by the worker's page before Approve, and by the validator. Withdrawing an offer removes it from the app, but the signed transaction stays valid until one of the coins it spends is spent. Per-key limits keep one wallet from filling the store (20 live signed requests per key; 10 accounts per owner, 10 treasuries per employer, 10 open offers per lender); a flood from many throwaway keys would still need platform rate limiting.
+- **Offers and requests.** An offer must be a lender-signed advance transaction for that account, principal and debt, at most 200 KB. When it is posted, the server also reads its inputs from the chain (with its own provider key) and refuses it if it would spend anything of the worker's, carry a certificate, withdrawal, mint or vote, spend another script, or take ada from the account's state; the worker's page runs the same check before Approve and disables Approve if it fails. If the chain provider is down, posting an offer answers 503. Withdrawing an offer removes it from the app, but the signed transaction stays valid until one of the coins it spends is spent. Per-key limits keep one wallet from filling the store (20 live signed requests per key; 10 accounts per owner, 10 treasuries per employer, 10 open offers per lender); a flood from many throwaway keys would still need platform rate limiting.
+- **Withdrawals and many streams.** One withdrawal spends at most 8 pay streams, those releasing the most first; anything left in other streams comes with the next withdrawal, and the app and the CLI say so. This keeps a withdrawal within a transaction's execution budget even if someone sends the account many tiny streams.
 - **Advance size.** A worker can ask for up to the limit as it will be in 15 minutes, because the limit shrinks as pay is earned and a lender needs time to fund the request. A request that drifts over the limit is flagged to both sides.
 - **Employer recovery in the app.** The employer can take back unclaimed pay after a stream's recovery time with the library's vesting cancel; the app shows that date but has no button for it yet.
 - **Treasury.** The treasury pins where money goes and who can recover it, not which Pay Account or schedule a stream names, and has no tUSD spending limit (the library's limits count ada only); its admin can still close it. On the CLI and the Treasury page, deployed on preprod (above); its end-to-end test, including the refused spends, runs on the devnet. See [`spec/treasury.md`](spec/treasury.md) §7.
