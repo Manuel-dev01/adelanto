@@ -18,6 +18,7 @@ import {
   pruneDemo,
   releaseDemo,
   requireDemo,
+  upstreamProvider,
   withFaucet,
 } from "./demo";
 import { read, RequestError, type StoreData } from "./store";
@@ -260,5 +261,30 @@ describe("withFaucet", () => {
     await expect(failed).rejects.toThrow(/not a valid wallet mnemonic/);
     await expect(failed).rejects.not.toThrow(/secretword/);
     expect((await read()).demo?.claims).toEqual([]);
+  });
+});
+
+describe("upstreamProvider", () => {
+  type Headers = Record<string, unknown> & { common: Record<string, string> };
+  const headersOf = (provider: unknown): Headers =>
+    (provider as { _axiosInstance: { defaults: { headers: Headers } } })._axiosInstance.defaults.headers;
+
+  it("sends no Authorization header to keyless Koios (Mesh alone would send Bearer undefined)", () => {
+    const headers = headersOf(upstreamProvider("koios", "https://preprod.koios.rest/api/v1", {}));
+    expect(headers.Authorization).toBeUndefined();
+    expect(headers.common.Authorization).toBeUndefined();
+  });
+
+  it("sends the Koios token when one is set", () => {
+    const headers = headersOf(
+      upstreamProvider("koios", "https://preprod.koios.rest/api/v1", { Authorization: "Bearer t" }),
+    );
+    expect(headers.common.Authorization).toBe("Bearer t");
+    expect(headers.Authorization).toBeUndefined();
+  });
+
+  it("sends the Blockfrost key headers", () => {
+    const headers = headersOf(upstreamProvider("blockfrost", "https://example.test/api/v0", { project_id: "k" }));
+    expect(headers.common.project_id).toBe("k");
   });
 });

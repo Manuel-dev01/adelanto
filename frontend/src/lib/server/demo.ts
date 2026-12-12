@@ -170,14 +170,33 @@ export type Faucet = {
   keyHash: string;
 };
 
+type AxiosDefaults = { defaults: { headers: Record<string, unknown> & { common: Record<string, string> } } };
+
+/**
+ * A Mesh provider for `baseUrl` that sends exactly `headers`. Given a URL,
+ * Mesh's KoiosProvider always sets `Authorization: Bearer <token>`, which is
+ * "Bearer undefined" without a token, and Koios refuses that with a 403; the
+ * keyless public tier needs no Authorization header at all.
+ */
+export function upstreamProvider(
+  kind: PublicConfig["provider"],
+  baseUrl: string,
+  headers: Record<string, string>,
+): BlockfrostProvider | KoiosProvider {
+  const provider = kind === "blockfrost" ? new BlockfrostProvider(baseUrl) : new KoiosProvider(baseUrl);
+  const client = (provider as unknown as { _axiosInstance?: AxiosDefaults })._axiosInstance;
+  if (client !== undefined) {
+    delete client.defaults.headers.Authorization;
+    delete client.defaults.headers.common.Authorization;
+    Object.assign(client.defaults.headers.common, headers);
+  }
+  return provider;
+}
+
 /** A chain provider on this server, from the same settings /api/provider forwards with. */
 function serverProvider(config: PublicConfig) {
   const { baseUrl, headers } = upstream();
-  const provider = config.provider === "blockfrost" ? new BlockfrostProvider(baseUrl) : new KoiosProvider(baseUrl);
-  const client = (provider as unknown as { _axiosInstance?: { defaults: { headers: { common: Record<string, string> } } } })
-    ._axiosInstance;
-  if (client !== undefined) Object.assign(client.defaults.headers.common, headers);
-  return strictUtxoReads(provider, config.provider);
+  return strictUtxoReads(upstreamProvider(config.provider, baseUrl, headers), config.provider);
 }
 
 async function openFaucet(excluded: ReadonlySet<string>): Promise<Faucet> {
