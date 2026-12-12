@@ -38,7 +38,7 @@ On the hosted app, **https://adelanto-sandy.vercel.app/try** walks you through t
 4. Open a Pay Account on the Worker page.
 5. Press **Start a demo pay stream**. Acting as an employer would, the demo wallet streams 300 tUSD over 30 minutes to the account, and you watch it arrive.
 6. Withdraw what has been earned.
-7. Ask for an advance and press **Ask the demo lender**. It funds the request as a lender would (up to 300 tUSD), and you approve it.
+7. Ask for an advance and press **Ask the demo lender**. It funds the request as a lender would, and you approve it. An advance is capped at half the pay not yet earned, so with the demo stream ask for a few tens of tUSD (the page shows your limit).
 8. Withdraw again. The lender is repaid first, in the same transaction, and the rest comes to you.
 
 <img src="docs/img/try.png" width="560" alt="The /try guide, with the steps done so far ticked">
