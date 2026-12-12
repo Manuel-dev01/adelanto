@@ -150,3 +150,33 @@ export const advanceAction = (
   body,
   read: readAdvance,
 });
+
+// The demo wallet (when the server has one: config.demo). Each sends test
+// money from a wallet the server holds; the request is signed like any change.
+
+/** A demo-wallet transaction: submitted (fund, stream), or signed and offered (lend). */
+export type DemoSent = { txHash: string };
+
+/** Ask the demo wallet for test tUSD and tADA, sent to `address` (signed with its key). */
+export const demoFund = (address: string): Change<DemoSent> => ({
+  action: "demo-fund",
+  path: "/api/demo/fund",
+  body: { address },
+  read: (answer) => answer as DemoSent,
+});
+
+/** Ask the demo wallet to stream test pay to a Pay Account (signed by its owner). */
+export const demoStream = (accountId: string): Change<DemoSent> => ({
+  action: "demo-stream",
+  path: "/api/demo/stream",
+  body: { accountId },
+  read: (answer) => answer as DemoSent,
+});
+
+/** Ask the demo lender to fund an advance request (signed by the account's owner). */
+export const demoLend = (advanceId: string): Change<DemoSent & { advance: AdvanceRecord }> => ({
+  action: "demo-lend",
+  path: "/api/demo/lend",
+  body: { advanceId },
+  read: (answer) => answer as DemoSent & { advance: AdvanceRecord },
+});

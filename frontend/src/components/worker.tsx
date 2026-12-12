@@ -15,6 +15,7 @@ import { type ConnectedWallet, useWallet } from "@/lib/wallet";
 import { AdvanceCard } from "./advance";
 import { available, runClaim, splitSummary, useClaimPlan, WithdrawDialog } from "./claim";
 import { ConnectCard } from "./connect";
+import { DemoFund, DemoLender, DemoStream } from "./demo";
 import {
   ArrowDown,
   ArrowDownLeft,
@@ -90,6 +91,7 @@ export function WorkerView() {
         <div className="page">
           <PageHead eyebrow="Worker" title="Your pay, as you earn it" />
           {errors}
+          <DemoFund />
           <OpenAccount chain={chain} wallet={wallet} first onOpened={accounts.reload} />
         </div>
       )}
@@ -396,6 +398,8 @@ function AccountLoaded({
                 onDone={onReload}
               />
             )}
+            {view.state && <DemoLender account={account} lien={lien !== null} />}
+            <DemoStream account={account} streams={view.streams} onDone={onReload} />
             <section className="card" aria-labelledby="streams-title">
               <header className="card-head">
                 <h2 id="streams-title">Pay streams</h2>

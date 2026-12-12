@@ -17,6 +17,8 @@ export type PublicConfig = {
   tusdUnit: string;
   /** Block explorer base URL, e.g. https://preprod.cardanoscan.io */
   explorer: string;
+  /** Whether this server holds a demo wallet (test money, a demo pay stream, a demo lender). */
+  demo?: boolean;
 };
 
 /** Everything that determines one Pay Account (off-chain `AccountParams`). */

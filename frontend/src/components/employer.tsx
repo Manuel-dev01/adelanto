@@ -10,6 +10,7 @@ import { useChain, useLoad, useNow, useSettings } from "@/lib/hooks";
 import { useWallet } from "@/lib/wallet";
 
 import { ConnectCard } from "./connect";
+import { DemoFund } from "./demo";
 import { type Asset, StreamList, streamFigures } from "./streams";
 import { formatDecimal } from "./ticker";
 import { TxProgress, useTxFlow } from "./tx";
@@ -107,6 +108,7 @@ export function EmployerView() {
       />
       <ErrorLine message={chainError} />
       {!wallet && <ConnectCard why="Connect your wallet to start pay streams and follow them." />}
+      <DemoFund />
 
       {wallet && chain && asset && streams.data && (
         <TeamStats chain={chain} streams={mine} asset={asset} tusd={balance?.tusd ?? null} />

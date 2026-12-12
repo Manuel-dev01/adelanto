@@ -26,6 +26,28 @@ type StoreData = {
   treasuries?: Omit<TreasuryRecord, "source">[];
   /** Nonces of signed requests already accepted, keyed `<signer key hash>:<nonce>`, with when their message expires (ms). */
   nonces?: Record<string, number>;
+  /** The demo wallet's bookkeeping (see demo.ts); absent until it is first used. */
+  demo?: DemoState;
+};
+
+/** What the demo wallet gave, and to whom: once per key per day, within a daily cap. */
+type DemoClaim = {
+  kind: "fund" | "stream" | "lend";
+  /** The signer's key hash (fund) or the Pay Account id (stream, lend). */
+  key: string;
+  at: number;
+  /** The advance it funded (lend). */
+  ref?: string;
+  /** The lock id of the request still building it. */
+  pending?: string;
+};
+
+type DemoState = {
+  /** Held while one request builds a demo-wallet transaction. */
+  lock?: { id: string; until: number };
+  /** Demo-wallet inputs spent by recent transactions, `<tx hash>#<index>`, with when to forget them (ms). */
+  spent?: Record<string, number>;
+  claims?: DemoClaim[];
 };
 
 /**
@@ -187,4 +209,4 @@ export class RequestError extends Error {
   }
 }
 
-export type { Advance, StoreData };
+export type { Advance, DemoClaim, DemoState, StoreData };

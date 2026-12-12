@@ -1,0 +1,66 @@
+/* demo: the demo-wallet buttons (components/demo.tsx) and the /try guide. */
+
+.demo-card-bare {
+  padding: 14px 16px;
+  border-radius: var(--radius);
+  background: var(--hi);
+}
+/* Inside a guide step the step's number stands for the icon. */
+.demo-card-bare .feature {
+  grid-template-columns: minmax(0, 1fr);
+}
+.demo-card-bare .feature > .tile {
+  display: none;
+}
+.demo-card .row-between {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.demo-steps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.demo-step {
+  display: grid;
+  grid-template-columns: 32px minmax(0, 1fr);
+  gap: 14px;
+  align-items: start;
+  padding: clamp(16px, 3vw, 22px);
+}
+.demo-step-dot {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-size: 13px;
+  font-weight: 700;
+  background: var(--tr);
+  color: var(--mu);
+}
+.demo-step-done .demo-step-dot {
+  background: var(--grb);
+  color: var(--acf);
+}
+.demo-step-current {
+  border-color: var(--ac);
+}
+.demo-step-current .demo-step-dot {
+  background: var(--ac);
+  color: var(--acf);
+}
+.demo-step-main {
+  min-width: 0;
+}
+.demo-step-main .row-between {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.demo-go {
+  align-self: flex-start;
+}
