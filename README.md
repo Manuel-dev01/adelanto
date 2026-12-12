@@ -127,7 +127,7 @@ The ContractsLibrary is pre-release and not audited, and neither is Adelanto.
 
 ## Preprod deployment
 
-Deployed with the CLI on **preprod**, through Koios. The validator is the one at commit `de5393a`. The full record, with every parameter, is [`deployments/preprod.json`](deployments/preprod.json).
+Deployed with the CLI on **preprod**, through Koios. The validator is the one at commit `de5393a`. The deployment record (scripts, parameters, addresses and the setup transactions) is [`deployments/preprod.json`](deployments/preprod.json); the demo transactions are linked in the tables below.
 
 **Scripts and assets**
 
@@ -220,6 +220,9 @@ Earned pay is free to withdraw: a worker pays only the network fee. Money is mad
 - **One advance at a time** per account, repaid only through claims.
 - **Test asset.** The demo stream asset is a test token; with ada as the stream asset, a debt's value would move with ada.
 - **Frontend store.** The account and treasury registries and the advance hand-off are kept by the app's server. Each change is signed with the wallet of the party it belongs to (CIP-30 `signData`, CIP-8): a short message naming the action, the API path, a hash of the request, the time and a one-time nonce, which the server checks. The server does not read the chain itself: a "completed" record is the worker's or the lender's word, and the transaction on chain is the truth.
+- **Offers and requests.** An offer is checked by the server without reading the chain: it must be a lender-signed advance transaction for that account, principal and debt, at most 200 KB. Whether its inputs are still unspent is checked by the worker's page before Approve, and by the validator. Withdrawing an offer removes it from the app, but the signed transaction stays valid until one of the coins it spends is spent. Per-key limits keep one wallet from filling the store (20 live signed requests per key; 10 accounts per owner, 10 treasuries per employer, 10 open offers per lender); a flood from many throwaway keys would still need platform rate limiting.
+- **Advance size.** A worker can ask for up to the limit as it will be in 15 minutes, because the limit shrinks as pay is earned and a lender needs time to fund the request. A request that drifts over the limit is flagged to both sides.
+- **Employer recovery in the app.** The employer can take back unclaimed pay after a stream's recovery time with the library's vesting cancel; the app shows that date but has no button for it yet.
 - **Treasury.** The treasury pins where money goes and who can recover it, not which Pay Account or schedule a stream names, and has no tUSD spending limit (the library's limits count ada only); its admin can still close it. On the CLI and the Treasury page, deployed on preprod (above); its end-to-end test, including the refused spends, runs on the devnet. See [`spec/treasury.md`](spec/treasury.md) §7.
 - **Next:** a pooled lender vault, parameters governed by a DAO, an audit, and formal proofs of the spec's invariants.
 
