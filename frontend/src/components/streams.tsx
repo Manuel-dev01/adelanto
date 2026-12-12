@@ -66,7 +66,8 @@ export function streamStatus(stream: Stream, now: number): { text: string; tone:
   if (now < startTime) return { text: `Starts in ${formatDuration(startTime - now)}`, tone: "info" };
   if (now < endTime) return { text: `Ends in ${formatDuration(endTime - now)}`, tone: "good" };
   if (now < recoveryTime) return { text: "Fully earned", tone: "neutral" };
-  return { text: "Recoverable by the employer", tone: "warn" };
+  // The stream contract lets its locker take back what is unclaimed from now on.
+  return { text: "Employer may take back", tone: "warn" };
 }
 
 /** Pay per day, from the schedule, for display. */
@@ -132,6 +133,14 @@ export function StreamList({
                 </span>
                 <Badge tone={status.tone}>{status.text}</Badge>
               </div>
+              {now >= s.datum.endTime && f.held > 0n && (
+                <span className="small muted">
+                  {now < s.datum.recoveryTime ? "After" : "Since"} {shortDate(s.datum.recoveryTime, true)}{" "}
+                  {accountLabel
+                    ? "you may take back what is unclaimed (not available in this app yet)."
+                    : "the employer may take back what is unclaimed."}
+                </span>
+              )}
               <div className="item-row small">
                 <span />
                 <TxLink url={explorerTx(chain.config, s.utxo.input.txHash)} label="Latest transaction" />

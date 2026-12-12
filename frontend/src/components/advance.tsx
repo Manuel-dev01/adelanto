@@ -2,11 +2,20 @@
 
 import type { BuiltTx } from "@meshsdk/core";
 import type { Params } from "adelanto-off-chain";
-import { type FormEvent, type ReactNode, useEffect, useState } from "react";
+import { type FormEvent, type ReactNode, useEffect, useRef, useState } from "react";
 
-import { advanceAction, getAdvance, listAdvances, requestAdvance, send } from "@/lib/api";
-import { type AccountView, asParams, type Chain } from "@/lib/chain";
-import { errorMessage } from "@/lib/errors";
+import { FUNDING_WINDOW_MS, fundableLimit, offerOutOfDate, spentInputError } from "@/lib/advance";
+import {
+  advanceAction,
+  getAdvance,
+  listAdvances,
+  requestAdvance,
+  send,
+  sendWithRetry,
+  type SignedChange,
+} from "@/lib/api";
+import { type AccountView, asParams, type Chain, chainTimeAt } from "@/lib/chain";
+import { errorMessage, plainError } from "@/lib/errors";
 import { formatAmount, formatBps, formatDuration, parseAmount, shorten } from "@/lib/format";
 import { useLoad } from "@/lib/hooks";
 import { signChange } from "@/lib/sign";
@@ -73,13 +82,17 @@ export function AdvanceCard({
   params: Params;
   /** tUSD per second across vesting streams, for the repayment estimate. */
   rate: number;
-  onDone: () => void;
+  /** Read the account again; may return a promise that settles once it is read. */
+  onDone: () => unknown;
 }) {
   const quote = useLoad(() => chain.adelanto.quoteAdvance(asParams(account.params)), [account.id, view]);
   const requests = useLoad(() => listAdvances(account.id), [account.id]);
   const [wizard, setWizard] = useState<Wizard>(0);
   const [cancelError, setCancelError] = useState<string | null>(null);
   const [cancelling, setCancelling] = useState(false);
+  // An approved advance whose "completed" record could not be saved.
+  const [unrecorded, setUnrecorded] = useState<{ id: string; txHash: string; error: string } | null>(null);
+  const [recording, setRecording] = useState(false);
 
   useEffect(() => {
     const timer = setInterval(requests.reload, 15_000);
@@ -98,17 +111,30 @@ export function AdvanceCard({
       : null,
     [open?.id, open?.status],
   );
-  const flow = useTxFlow(() => {
-    requests.reload();
-    onDone();
-  });
+  const flow = useTxFlow(() => Promise.all([requests.reload(), onDone()]));
 
   const lien = view.state?.lien ?? null;
+  /** The limit now, as a lender's transaction would check it. */
   const limit = quote.data?.limit ?? 0n;
+  /** What the worker may ask for: the limit a little ahead, so it is still fundable when a lender acts. */
+  const askable = quote.data
+    ? min(limit, fundableLimit(chain.offchain, view.streams, account.params.owner, params, chainTimeAt(view, Date.now())))
+    : 0n;
+  const overLimit = open?.status === "requested" && quote.data !== null && BigInt(open.principal) > limit;
+  // Checked against the account as last read, so a withdrawal since the offer shows at once.
+  const outOfDate = offer.data ? offerOutOfDate(offer.data.built, view, chain.adelanto.vestingAddress) : null;
+
+  // An offer that looks out of date may only be newer than this page's view: read the chain once more.
+  const reread = useRef(onDone);
+  reread.current = onDone;
+  useEffect(() => {
+    if (outOfDate) void reread.current();
+  }, [outOfDate, offer.data?.built.txHash]);
 
   async function approve() {
     if (!offer.data || !open) return;
     const { built } = offer.data;
+    const id = open.id;
     const principal = BigInt(open.principal);
     await flow.run(
       `Approve advance · receive ${formatAmount(principal)} tUSD`,
@@ -116,15 +142,54 @@ export function AdvanceCard({
         // Marking the advance completed is signed before the transaction, so
         // the record follows once it is submitted without another prompt.
         confirming();
-        const completed = await signChange(wallet, advanceAction(open.id, { action: "complete", txHash: built.txHash }));
+        const completed = await signChange(wallet, advanceAction(id, { action: "complete", txHash: built.txHash }));
         // The lender pays the fee, so none is shown to the worker.
         signing();
         await built.sign({ signers: wallet.api, partial: false });
-        await built.submit();
-        await send(completed).catch(() => undefined);
+        try {
+          await built.submit();
+        } catch (error) {
+          // The worker adds no coins, so a spent input is the offer's own.
+          if (spentInputError(errorMessage(error))) {
+            throw new Error(
+              `This offer is out of date: something it spends was spent after the lender signed. ${errorMessage(error)}`,
+            );
+          }
+          throw error;
+        }
+        // The advance is sent; saving the record must not hide that.
+        void record(id, built.txHash, completed);
         return built.txHash;
       },
     );
+  }
+
+  /**
+   * Record an approved advance as completed: with the change signed before
+   * the transaction, or with a new signature after checking that the offered
+   * transaction is on chain. A failure is shown, with a way to try again.
+   */
+  async function record(id: string, txHash: string, signed?: SignedChange<AdvanceRecord>) {
+    setRecording(true);
+    try {
+      let change = signed;
+      if (change === undefined) {
+        await chain.provider.fetchTxInfo(txHash).catch(() => {
+          throw new Error("The offered transaction was not found on chain, so it was not recorded. Refresh and check again.");
+        });
+        change = await signChange(wallet, advanceAction(id, { action: "complete", txHash }));
+      }
+      await sendWithRetry(change);
+      setUnrecorded(null);
+    } catch (e) {
+      const message = errorMessage(e);
+      // Recorded already, by an earlier try or by the lender.
+      if (/This advance is completed/.test(message)) setUnrecorded(null);
+      else setUnrecorded({ id, txHash, error: message });
+    } finally {
+      setRecording(false);
+      void requests.reload();
+    }
   }
 
   async function cancel() {
@@ -146,6 +211,7 @@ export function AdvanceCard({
       principal={BigInt(open.principal)}
       offer={offer.data}
       error={offer.error}
+      outOfDate={outOfDate}
       owner={account.params.owner}
       busy={flow.busy || cancelling}
       onApprove={approve}
@@ -153,12 +219,54 @@ export function AdvanceCard({
     />
   );
 
+  const overLimitNotice = overLimit && (
+    <Notice tone="warn">
+      Your request is now above your limit of {formatAmount(limit)} tUSD. The limit shrinks as you earn, so a lender
+      can&apos;t fund it any more. Cancel it and ask for less.
+    </Notice>
+  );
+
+  // An advance this app still lists as offered while one from the same lender is open on chain:
+  // most likely approved here, with its record not saved.
+  const approvedNotRecorded =
+    lien !== null && open?.status === "offered" && open.offer?.lenderAddress === lien.lenderAddress ? open : null;
+
   let body;
   if (lien) {
     body = (
-      <div className="callout">
-        <Info size={20} aria-hidden="true" className="muted" />
-        <span className="muted">One advance at a time. Once this one is repaid you can request another.</span>
+      <div className="stack-sm">
+        <div className="callout">
+          <Info size={20} aria-hidden="true" className="muted" />
+          <span className="muted">One advance at a time. Once this one is repaid you can request another.</span>
+        </div>
+        {approvedNotRecorded ? (
+          unrecorded === null && (
+            <Notice tone="warn">
+              Your advance is open on chain, but this app still lists it as waiting for you to approve.{" "}
+              <button
+                type="button"
+                className="btn-link"
+                disabled={recording}
+                onClick={() => void record(approvedNotRecorded.id, approvedNotRecorded.offer!.txHash)}
+              >
+                {recording ? "Confirm in your wallet…" : "Record it as received"}
+              </button>
+            </Notice>
+          )
+        ) : (
+          open && (
+            <div className="stack-xs">
+              <span className="muted small">
+                You also have a request for {formatAmount(BigInt(open.principal))} tUSD open. No lender can fund it while
+                this advance is being repaid.
+              </span>
+              <button type="button" className="btn btn-link self-start" onClick={cancel} disabled={cancelling}>
+                {cancelling ? "Confirm in your wallet…" : "Cancel request"}
+              </button>
+              <ErrorLine message={cancelError} />
+            </div>
+          )
+        )}
       </div>
     );
   } else if (open) {
@@ -177,10 +285,13 @@ export function AdvanceCard({
         {offered ? (
           review
         ) : (
-          <p className="muted small">
-            You asked for {formatAmount(BigInt(open.principal))} tUSD. Your request is listed on the Lender page; this
-            page checks for an offer every 15 seconds.
-          </p>
+          <>
+            <p className="muted small">
+              You asked for {formatAmount(BigInt(open.principal))} tUSD. Your request is listed on the Lender page; this
+              page checks for an offer every 15 seconds.
+            </p>
+            {overLimitNotice}
+          </>
         )}
         <div className="btn-row">
           <button type="button" className="btn btn-ghost" onClick={() => setWizard(3)}>
@@ -228,6 +339,21 @@ export function AdvanceCard({
         </div>
       </div>
     );
+  } else if (askable === 0n) {
+    body = (
+      <div className="feature">
+        <span className="tile tile-muted" aria-hidden="true">
+          <Lightning size={22} />
+        </span>
+        <div className="stack-xs">
+          <strong>Too little left to borrow against</strong>
+          <span className="muted">
+            Your streams finish soon. Your limit shrinks as you earn, and a request has to stay within it until a lender
+            funds it, so there is not enough unearned pay left for one.
+          </span>
+        </div>
+      </div>
+    );
   } else {
     body = (
       <div className="feature">
@@ -237,10 +363,10 @@ export function AdvanceCard({
         <div className="stack-xs">
           <strong className="title-md">Need money before payday?</strong>
           <span className="muted">
-            Borrow up to <strong className="num ink">{formatAmount(limit)} tUSD</strong> today. A{" "}
-            {formatBps(params.feeBps)} fee, repaid automatically from your next withdrawals.
+            Borrow up to <strong className="num ink">{formatAmount(askable)} tUSD</strong> today. A{" "}
+            {formatBps(params.feeBps)} fee (rounded up to whole tUSD), repaid automatically from your next withdrawals.
           </span>
-          <button type="button" className="btn btn-accent" onClick={() => setWizard(1)}>
+          <button type="button" className="btn btn-accent" onClick={() => setWizard(1)} disabled={flow.busy}>
             Get an advance <ArrowRight size={16} aria-hidden="true" />
           </button>
         </div>
@@ -255,6 +381,19 @@ export function AdvanceCard({
       </h2>
       <div className="card-body">
         {body}
+        {unrecorded && (
+          <Notice tone="warn">
+            Your advance was sent, but this app could not record it: {plainError(unrecorded.error).text}{" "}
+            <button
+              type="button"
+              className="btn-link"
+              disabled={recording}
+              onClick={() => void record(unrecorded.id, unrecorded.txHash)}
+            >
+              {recording ? "Confirm in your wallet…" : "Record it again"}
+            </button>
+          </Notice>
+        )}
         {wizard !== 3 && <TxProgress flow={flow} />}
       </div>
       <AdvanceWizard
@@ -264,23 +403,29 @@ export function AdvanceCard({
         wallet={wallet}
         account={account}
         params={params}
-        limit={limit}
+        limit={askable}
         rate={rate}
         open={open}
         lien={lien !== null}
         review={review}
+        warning={overLimitNotice}
         onRequested={requests.reload}
         onCancel={cancel}
+        cancelling={cancelling}
+        cancelError={cancelError}
         progress={<TxProgress flow={flow} />}
       />
     </section>
   );
 }
 
-function OfferReview({
+const min = (a: bigint, b: bigint) => (a < b ? a : b);
+
+export function OfferReview({
   principal,
   offer,
   error,
+  outOfDate,
   owner,
   busy,
   onApprove,
@@ -289,13 +434,31 @@ function OfferReview({
   principal: bigint;
   offer: { built: BuiltTx; terms: OfferTerms } | null;
   error: string | null;
+  /** Why the offer can no longer go through (see offerOutOfDate), or null. */
+  outOfDate: string | null;
   owner: string;
   busy: boolean;
   onApprove: () => void;
   onDecline: () => void;
 }) {
-  if (error) return <ErrorLine message={`Could not read the offer: ${error}`} />;
-  if (!offer) return <Skeleton lines={2} />;
+  // Declining is always possible: an offer that can't be read or used must not block the next request.
+  const decline = (
+    <button type="button" className="btn btn-ghost" onClick={onDecline} disabled={busy}>
+      Decline
+    </button>
+  );
+  if (error || !offer) {
+    return (
+      <div className="stack-sm">
+        {error ? (
+          <ErrorLine message={`Could not read the offer, so it can't be approved. Decline it and ask again. (${error})`} />
+        ) : (
+          <Skeleton lines={2} />
+        )}
+        <div className="btn-row">{decline}</div>
+      </div>
+    );
+  }
   const t = offer.terms;
   const ok = t.stateKept && t.principalToYou >= principal && t.debt !== null && t.missing.every((k) => k === owner);
   return (
@@ -325,13 +488,16 @@ function OfferReview({
           debt, or needs other signatures. Do not sign it; decline it instead.
         </Notice>
       )}
+      {ok && outOfDate && (
+        <Notice tone="warn">
+          This offer is out of date: {outOfDate}, so it can no longer go through. Decline it and ask again.
+        </Notice>
+      )}
       <div className="btn-row">
-        <button type="button" className="btn btn-primary" onClick={onApprove} disabled={!ok || busy}>
+        <button type="button" className="btn btn-primary" onClick={onApprove} disabled={!ok || outOfDate !== null || busy}>
           Approve and receive {formatAmount(t.principalToYou)} tUSD
         </button>
-        <button type="button" className="btn btn-ghost" onClick={onDecline} disabled={busy}>
-          Decline
-        </button>
+        {decline}
       </div>
     </div>
   );
@@ -349,8 +515,11 @@ function AdvanceWizard({
   open,
   lien,
   review,
+  warning,
   onRequested,
   onCancel,
+  cancelling,
+  cancelError,
   progress,
 }: {
   step: Wizard;
@@ -359,13 +528,18 @@ function AdvanceWizard({
   wallet: ConnectedWallet;
   account: AccountRecord;
   params: Params;
+  /** The most the worker may ask for (see fundableLimit). */
   limit: bigint;
   rate: number;
   open: AdvanceRecord | undefined;
   lien: boolean;
   review: ReactNode;
+  /** Shown with a request that is waiting, e.g. when it went over the limit. */
+  warning: ReactNode;
   onRequested: () => void;
   onCancel: () => void;
+  cancelling: boolean;
+  cancelError: string | null;
   progress: ReactNode;
 }) {
   const [text, setText] = useState("");
@@ -424,9 +598,13 @@ function AdvanceWizard({
         <div className="amount-hero">
           <span className="figure-xxl num">{amount !== null ? formatAmount(amount) : "0"}</span>
           <span className="muted small">
-            tUSD · limit {formatAmount(limit)} ({formatBps(params.maxAdvanceBps)} of your unearned pay, fee included)
+            tUSD · up to {formatAmount(limit)} ({formatBps(params.maxAdvanceBps)} of your unearned pay, fee included)
           </span>
         </div>
+        <p className="muted small">
+          Your limit shrinks as you earn. You can ask for up to what it will be in{" "}
+          {formatDuration(FUNDING_WINDOW_MS)}, so a lender has time to fund your request.
+        </p>
         <input
           type="range"
           min={1}
@@ -474,7 +652,7 @@ function AdvanceWizard({
           <Line label="You receive">
             <strong className="num">{formatAmount(amount)} tUSD</strong>
           </Line>
-          <Line label={`Fee (${formatBps(params.feeBps)})`}>
+          <Line label={`Fee (${formatBps(params.feeBps)}, rounded up to whole tUSD)`}>
             <strong className="num">{formatAmount(debt - amount)} tUSD</strong>
           </Line>
           <Line label={<strong>Total you&apos;ll owe</strong>} total>
@@ -564,10 +742,15 @@ function AdvanceWizard({
         />
         {offered && review}
         {state === "waiting" && (
-          <button type="button" className="btn btn-link" onClick={onCancel}>
-            Cancel request
-          </button>
+          <>
+            {warning}
+            <button type="button" className="btn btn-link" onClick={onCancel} disabled={cancelling}>
+              {cancelling ? "Confirm in your wallet…" : "Cancel request"}
+            </button>
+          </>
         )}
+        {/* The card's own error line is behind this dialog. */}
+        <ErrorLine message={cancelError} />
         {progress}
       </>
     );

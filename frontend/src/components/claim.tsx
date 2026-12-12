@@ -2,7 +2,7 @@
 
 import type { ClaimPlan, Params } from "adelanto-off-chain";
 
-import { type AccountView, asParams, type Chain } from "@/lib/chain";
+import { type AccountView, asParams, type Chain, chainTimeAt } from "@/lib/chain";
 import { formatAmount, percentOf } from "@/lib/format";
 import { useNow } from "@/lib/hooks";
 import type { AccountRecord } from "@/lib/types";
@@ -20,7 +20,8 @@ export function useClaimPlan(chain: Chain, view: AccountView, params: Params): C
   const now = useNow(1000);
   if (view.state === null) return null;
   const asset = { policyId: params.streamPolicyId, assetName: params.streamAssetName };
-  return chain.offchain.planClaim(view.state, view.streams, now, asset);
+  // Planned at the chain's time, as the transaction is, not the local clock.
+  return chain.offchain.planClaim(view.state, view.streams, chainTimeAt(view, now), asset);
 }
 
 export function available(plan: ClaimPlan | null): bigint {
@@ -121,8 +122,8 @@ export function WithdrawDialog({
         </>
       )}
       <p className="muted small">
-        The amount is worked out again from the chain&apos;s time when you confirm, so it can be slightly higher. The
-        network fee is shown in your wallet before you sign.
+        The amount is worked out again from the chain&apos;s latest block when you confirm, so the final figure can
+        differ slightly, usually a little lower. The network fee is shown in your wallet before you sign.
       </p>
     </Dialog>
   );

@@ -34,17 +34,28 @@ export function Header() {
         </Link>
         <nav className="role-nav" aria-label="Role">
           {ROLES.map(({ href, label, Icon }) => (
-            <Link key={href} href={href} className="role-link" aria-current={pathname === href ? "page" : undefined}>
+            <Link
+              key={href}
+              href={href}
+              className="role-link"
+              title={label}
+              aria-current={pathname === href ? "page" : undefined}
+            >
               <Icon size={16} aria-hidden="true" />
-              {label}
+              {/* Icon only on narrow desktops; the label stays for screen readers. */}
+              <span className="role-label">{label}</span>
             </Link>
           ))}
         </nav>
         <span className="spacer" />
         {network && (
-          <span className={network === "mainnet" ? "net-badge net-main" : "net-badge"}>
+          <span
+            className={network === "mainnet" ? "net-badge net-main" : "net-badge"}
+            title={network === "mainnet" ? NETWORK_NAMES[network] : `${NETWORK_NAMES[network]} · test network`}
+          >
             <span className="net-dot" aria-hidden="true" />
-            {NETWORK_NAMES[network]}
+            {/* Only the dot on the narrowest phones; the name stays for screen readers. */}
+            <span className="net-name">{NETWORK_NAMES[network]}</span>
             {network !== "mainnet" && <span className="net-extra"> · test network</span>}
           </span>
         )}
@@ -86,7 +97,8 @@ function useMenu() {
 
   useEffect(() => {
     if (!open) return;
-    items()[0]?.focus();
+    // Never scroll the page to the menu: on a narrow screen that leaves it stuck sideways.
+    items()[0]?.focus({ preventScroll: true });
     function onDown(event: MouseEvent) {
       if (root.current && !root.current.contains(event.target as Node)) setOpen(false);
     }
@@ -109,13 +121,13 @@ function useMenu() {
     } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
       const step = event.key === "ArrowDown" ? 1 : -1;
-      list[(index + step + list.length) % list.length]?.focus();
+      list[(index + step + list.length) % list.length]?.focus({ preventScroll: true });
     } else if (event.key === "Home") {
       event.preventDefault();
-      list[0]?.focus();
+      list[0]?.focus({ preventScroll: true });
     } else if (event.key === "End") {
       event.preventDefault();
-      list[list.length - 1]?.focus();
+      list[list.length - 1]?.focus({ preventScroll: true });
     } else if (event.key === "Tab") {
       setOpen(false);
     }
@@ -216,7 +228,13 @@ function WalletChip({ explorer }: { explorer: string | null }) {
         onClick={() => menu.setOpen((o) => !o)}
         disabled={connecting}
       >
-        {connecting ? "Connecting…" : "Connect wallet"}
+        {connecting ? (
+          "Connecting…"
+        ) : (
+          <>
+            Connect<span className="connect-extra"> wallet</span>
+          </>
+        )}
       </button>
       {menu.open &&
         (available.length === 0 ? (

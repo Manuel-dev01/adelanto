@@ -46,6 +46,9 @@ const WalletContext = createContext<WalletContextValue | null>(null);
 
 const STORAGE_KEY = "adelanto.wallet";
 
+/** How a failed balance read starts its error, so a later good read can clear it. */
+const BALANCE_ERROR = "Balance: ";
+
 function injected(): Record<string, Injected> {
   const found: Record<string, Injected> = {};
   const cardano =
@@ -106,6 +109,8 @@ export function WalletProvider({ children }: { children: ReactNode }) {
       tusd += u.value[chain.config.tusdUnit] ?? 0n;
     }
     setBalance({ lovelace, tusd });
+    // A read that works clears an earlier failed one's banner.
+    setError((e) => (e?.startsWith(BALANCE_ERROR) ? null : e));
   }, []);
 
   const connect = useCallback(
@@ -144,7 +149,7 @@ export function WalletProvider({ children }: { children: ReactNode }) {
         const connected = { id, name: source.name ?? id, icon: source.icon, api, address, keyHash };
         setWallet(connected);
         remember(id);
-        await readBalance(connected).catch((e) => setError(`Balance: ${errorMessage(e)}`));
+        await readBalance(connected).catch((e) => setError(`${BALANCE_ERROR}${errorMessage(e)}`));
       } catch (e) {
         setWallet(null);
         setBalance(null);
@@ -190,7 +195,7 @@ export function WalletProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const refreshBalance = useCallback(async () => {
-    if (wallet) await readBalance(wallet).catch((e) => setError(`Balance: ${errorMessage(e)}`));
+    if (wallet) await readBalance(wallet).catch((e) => setError(`${BALANCE_ERROR}${errorMessage(e)}`));
   }, [wallet, readBalance]);
 
   const value = useMemo(

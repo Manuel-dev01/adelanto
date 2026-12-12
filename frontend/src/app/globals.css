@@ -121,7 +121,8 @@ body {
   font-size: 15px;
   line-height: 1.5;
   -webkit-font-smoothing: antialiased;
-  overflow-x: hidden;
+  /* clip, not hidden: hidden makes body a scroll container that script focus can leave scrolled sideways. */
+  overflow-x: clip;
 }
 
 a {
@@ -292,6 +293,10 @@ code,
   color: var(--rd);
   font-size: 14px;
   overflow-wrap: anywhere;
+}
+.error-text .tx-details {
+  margin-top: 4px;
+  color: var(--mu);
 }
 .hint {
   font-size: 12px;
@@ -475,6 +480,16 @@ code,
   background: transparent;
   color: var(--mu);
 }
+/* Touch screens: small buttons keep their look but get a 40 px target. */
+@media (pointer: coarse) {
+  .btn-sm {
+    min-height: 40px;
+  }
+  .icon-btn-sm {
+    min-width: 40px;
+    min-height: 40px;
+  }
+}
 
 /* ------------------------------------------------------------------ app chrome */
 
@@ -499,10 +514,13 @@ code,
   align-items: center;
   gap: 10px;
   padding: 0 clamp(12px, 3vw, 28px);
+  padding-left: max(clamp(12px, 3vw, 28px), env(safe-area-inset-left));
+  padding-right: max(clamp(12px, 3vw, 28px), env(safe-area-inset-right));
   min-height: 64px;
 }
 
 .brand {
+  flex: none;
   font-weight: 700;
   font-size: 21px;
   letter-spacing: -0.02em;
@@ -568,6 +586,26 @@ code,
 
 .menu-root {
   position: relative;
+  min-width: 0;
+}
+
+/* The narrowest phones: the network badge keeps its dot, Connect drops "wallet". */
+@media (max-width: 419px) {
+  .net-name,
+  .connect-extra {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+  }
+  .net-badge {
+    padding: 8px;
+  }
+  .app-header {
+    gap: 8px;
+  }
 }
 
 .wallet-chip {
@@ -599,6 +637,14 @@ code,
   align-items: flex-start;
   line-height: 1.15;
   min-width: 0;
+  overflow: hidden;
+}
+.wallet-address,
+.wallet-balance {
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .wallet-address {
   font-family: var(--font-mono-stack);
@@ -727,15 +773,58 @@ code,
   .role-nav {
     display: flex;
   }
-  .net-extra,
-  .wallet-balance {
-    display: inline;
-  }
   .bottom-nav {
     display: none;
   }
   .app-footer {
     padding-bottom: 32px;
+  }
+}
+/* From 761 px the header has the role tabs; it fits only by showing more as the width allows. */
+@media (min-width: 761px) and (max-width: 1023px) {
+  .role-nav {
+    margin-left: 8px;
+  }
+  .role-link {
+    padding: 8px 10px;
+  }
+  .role-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+  }
+}
+@media (min-width: 1024px) {
+  .wallet-balance {
+    display: block;
+  }
+}
+@media (min-width: 1180px) {
+  .net-extra {
+    display: inline;
+  }
+}
+
+/* With the page drawn edge to edge (viewport-fit=cover), keep clear of a landscape notch. */
+.bottom-nav {
+  padding-left: calc(8px + env(safe-area-inset-left));
+  padding-right: calc(8px + env(safe-area-inset-right));
+}
+.banner {
+  padding-left: max(clamp(12px, 3vw, 28px), env(safe-area-inset-left));
+  padding-right: max(clamp(12px, 3vw, 28px), env(safe-area-inset-right));
+}
+.app-footer {
+  padding-left: max(16px, env(safe-area-inset-left));
+  padding-right: max(16px, env(safe-area-inset-right));
+}
+/* The worker's Withdraw bar is fixed above the tab bar on phones: keep the footer clear of it too. */
+@media (max-width: 760px) {
+  body:has(.withdraw-dock) .app-footer {
+    padding-bottom: calc(96px + var(--dock-h, 110px) + env(safe-area-inset-bottom));
   }
 }
 
@@ -756,6 +845,15 @@ code,
 @media (min-width: 761px) {
   .page {
     padding: 32px 28px 16px;
+  }
+}
+.page {
+  padding-left: max(var(--page-x, 16px), env(safe-area-inset-left));
+  padding-right: max(var(--page-x, 16px), env(safe-area-inset-right));
+}
+@media (min-width: 761px) {
+  .page {
+    --page-x: 28px;
   }
 }
 
@@ -1150,7 +1248,8 @@ code,
 }
 .step-done .step-dot {
   background: var(--grb);
-  color: #fff;
+  /* White on light mint, night on the brighter dark-theme mint: 3:1 or more in both. */
+  color: var(--acf);
 }
 .step-current .step-dot {
   background: var(--ac);
@@ -1309,10 +1408,19 @@ select {
   width: 100%;
   min-width: 0;
 }
-input[inputmode="numeric"],
-input[inputmode="decimal"] {
+/* As specific as the rule above, which would otherwise win with its `font: inherit`. */
+input:not([type="checkbox"]):not([type="range"])[inputmode="numeric"],
+input:not([type="checkbox"]):not([type="range"])[inputmode="decimal"] {
   font-family: var(--font-mono-stack);
   font-size: 14px;
+}
+/* 16 px on phones and touch screens: iOS zooms in on a smaller field when it is focused. */
+@media (max-width: 760px), (pointer: coarse) {
+  input:not([type="checkbox"]):not([type="range"]),
+  input:not([type="checkbox"]):not([type="range"])[inputmode],
+  select {
+    font-size: 16px;
+  }
 }
 input[type="range"] {
   accent-color: var(--ac);
@@ -1514,10 +1622,10 @@ input[type="range"] {
 .tx-floating {
   position: fixed;
   z-index: 50;
-  left: 10px;
-  right: 10px;
-  /* Above the role bar and the worker's withdraw bar. */
-  bottom: calc(156px + env(safe-area-inset-bottom));
+  left: calc(10px + env(safe-area-inset-left));
+  right: calc(10px + env(safe-area-inset-right));
+  /* Above the role bar and the worker's withdraw bar, whose height (--dock-h) grows with its split line. */
+  bottom: calc(86px + var(--dock-h, 70px) + env(safe-area-inset-bottom));
   box-shadow: var(--sh);
   max-height: 70vh;
   overflow: auto;
@@ -1550,12 +1658,16 @@ input[type="range"] {
 }
 .tx-confirmed .tx-icon {
   background: var(--grb);
-  color: #fff;
+  color: var(--acf);
   animation: pop 0.5s ease-out;
 }
 .tx-error .tx-icon {
   background: var(--rdb);
   color: #fff;
+}
+.tx-unseen .tx-icon {
+  background: var(--wns);
+  color: var(--wn);
 }
 .tx-title {
   display: flex;
@@ -1650,6 +1762,8 @@ input[type="range"] {
   right: 0;
   bottom: 0;
   max-height: 92vh;
+  /* The visible viewport: on iOS, vh counts the area under the toolbars. */
+  max-height: 92dvh;
   display: flex;
   flex-direction: column;
   background: var(--sf);
@@ -1667,6 +1781,7 @@ input[type="range"] {
     right: auto;
     width: 520px;
     max-height: 88vh;
+    max-height: 88dvh;
     transform: translate(-50%, -50%);
     border-radius: 24px;
     animation: fade 0.25s ease-out;
@@ -1741,6 +1856,8 @@ input[type="range"] {
   max-width: 1200px;
   margin: 0 auto;
   padding: 18px 16px 24px;
+  padding-left: max(16px, env(safe-area-inset-left));
+  padding-right: max(16px, env(safe-area-inset-right));
   display: flex;
   flex-direction: column;
   gap: 14px;
@@ -1887,8 +2004,8 @@ input[type="range"] {
   border-radius: 16px;
   position: fixed;
   z-index: 29;
-  left: 10px;
-  right: 10px;
+  left: calc(10px + env(safe-area-inset-left));
+  right: calc(10px + env(safe-area-inset-right));
   bottom: calc(76px + env(safe-area-inset-bottom));
   background: var(--sf);
   color: var(--ink);
@@ -1910,9 +2027,6 @@ input[type="range"] {
 .withdraw-dock .btn-sky {
   background: var(--bt);
   color: var(--btf);
-}
-.has-dock {
-  padding-bottom: 96px;
 }
 @media (min-width: 761px) {
   .withdraw-dock {
@@ -1972,6 +2086,17 @@ input[type="range"] {
 .landing-nav.solid {
   background: rgba(8, 16, 36, 0.92);
   backdrop-filter: blur(10px);
+}
+/* The theme toggle on the night-blue bar, in either theme. */
+.landing-nav .icon-btn {
+  background: transparent;
+  color: var(--on-night);
+  border-color: rgba(238, 244, 255, 0.28);
+}
+@media (max-width: 420px) {
+  .landing-nav {
+    gap: 12px;
+  }
 }
 .landing-links {
   display: none;

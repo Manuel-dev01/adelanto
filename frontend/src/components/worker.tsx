@@ -1,14 +1,14 @@
 "use client";
 
 import type { Params } from "adelanto-off-chain";
-import { type FormEvent, type ReactNode, useEffect, useState } from "react";
+import { type FormEvent, type ReactNode, useEffect, useRef, useState } from "react";
 
 import { listAccounts, listAdvances, registerAccount, send, type SignedChange } from "@/lib/api";
-import { type AccountView, type Chain, explorerTx, fetchAccount, fetchParams } from "@/lib/chain";
+import { type AccountView, type Chain, explorerTx, fetchAccount } from "@/lib/chain";
 import { errorMessage } from "@/lib/errors";
 import { signChange } from "@/lib/sign";
 import { formatAmount, formatBps, shorten } from "@/lib/format";
-import { useChain, useLoad, useNow } from "@/lib/hooks";
+import { useChain, useLoad, useNow, useSettings } from "@/lib/hooks";
 import type { AccountParamsJson, AccountRecord, AdvanceRecord } from "@/lib/types";
 import { type ConnectedWallet, useWallet } from "@/lib/wallet";
 
@@ -47,7 +47,8 @@ export function WorkerView() {
   const { chain, error: chainError } = useChain();
   const { wallet } = useWallet();
   const accounts = useLoad(wallet ? () => listAccounts(wallet.keyHash) : null, [wallet?.keyHash]);
-  const params = useLoad(chain ? () => fetchParams(chain) : null, [chain]);
+  // Retried until it works; the panel waits for it, with the error and a Retry meanwhile.
+  const params = useSettings(chain);
   const [selected, setSelected] = useState<string>("");
 
   const mine = accounts.data ?? [];
@@ -55,7 +56,10 @@ export function WorkerView() {
   const errors = (
     <>
       <ErrorLine message={chainError} />
-      <ErrorLine message={params.error && `Could not read the protocol settings: ${params.error}`} />
+      <ErrorLine
+        message={params.error && `Could not read the protocol settings: ${params.error}`}
+        onRetry={() => void params.reload()}
+      />
       <ErrorLine message={accounts.error} />
     </>
   );
@@ -95,7 +99,14 @@ export function WorkerView() {
           <h1 className="sr-only">Your pay</h1>
           {(chainError || params.error || accounts.error) && <div className="page">{errors}</div>}
           {params.data ? (
-            <AccountPanel key={account.id} chain={chain} wallet={wallet} account={account} params={params.data} />
+            <AccountPanel
+              key={account.id}
+              chain={chain}
+              wallet={wallet}
+              account={account}
+              params={params.data}
+              reloadParams={params.reload}
+            />
           ) : (
             <div className="page">{!params.error && <Skeleton lines={4} />}</div>
           )}
@@ -242,18 +253,19 @@ function AccountPanel({
   wallet,
   account,
   params,
+  reloadParams,
 }: {
   chain: Chain;
   wallet: ConnectedWallet;
   account: AccountRecord;
   params: Params;
+  /** Read the protocol settings again (Refresh). */
+  reloadParams: () => Promise<void>;
 }) {
   const view = useLoad(() => fetchAccount(chain, account.params), [account.id]);
   const { refreshBalance } = useWallet();
-  const reload = () => {
-    view.reload();
-    void refreshBalance();
-  };
+  // Settles once the account has been read again, so actions can wait for it.
+  const reload = () => Promise.all([view.reload(), refreshBalance(), reloadParams()]);
   // The chain moves on its own (lender claims, new streams): re-read every 30 s.
   useEffect(() => {
     const timer = setInterval(view.reload, 30_000);
@@ -313,7 +325,7 @@ function AccountLoaded({
   view: AccountView;
   error: string | null;
   loading: boolean;
-  onReload: () => void;
+  onReload: () => Promise<unknown>;
 }) {
   const [sheet, setSheet] = useState(false);
   const flow = useTxFlow(onReload);
@@ -332,6 +344,10 @@ function AccountLoaded({
     void runClaim(flow, chain, wallet, account, params, "owner", splitSummary(plan, "owner"));
   }
 
+  // A finished stream withdrawn in full leaves nothing on chain; an advance
+  // received here shows this account was paid before.
+  const paidBefore = (history.data ?? []).some((a) => a.status === "completed");
+
   const original = lien
     ? (history.data ?? [])
         .filter((a) => a.status === "completed" && a.offer?.lenderAddress === lien.lenderAddress)
@@ -345,6 +361,7 @@ function AccountLoaded({
         label={account.label}
         accountId={account.id}
         schedules={schedules}
+        paidBefore={paidBefore}
         withdraw={
           <WithdrawBar
             amount={amount}
@@ -355,7 +372,7 @@ function AccountLoaded({
           />
         }
       />
-      <div className="page has-dock">
+      <div className="page">
         {view.state === null && (
           <Notice tone="warn">
             The account&apos;s state is not on chain yet. If you just opened it, wait for the transaction to be included;
@@ -396,8 +413,11 @@ function AccountLoaded({
                 asset={asset}
                 empty={
                   <>
-                    <strong>No pay streams yet.</strong>
-                    <span className="muted">Share your Pay Account ID with your employer; their stream shows up here.</span>
+                    <strong>No running streams</strong>
+                    <span className="muted">
+                      Share your Pay Account ID with your employer; their stream shows up here. A stream you have
+                      withdrawn in full is no longer listed.
+                    </span>
                   </>
                 }
               />
@@ -485,11 +505,14 @@ function Hero({
   label,
   accountId,
   schedules,
+  paidBefore,
   withdraw,
 }: {
   label: string;
   accountId: string;
   schedules: Schedule[];
+  /** The account is known to have been paid before (its streams may all be withdrawn). */
+  paidBefore: boolean;
   withdraw: ReactNode;
 }) {
   const now = useTick(200);
@@ -525,23 +548,23 @@ function Hero({
             {active ? `${active} stream${active > 1 ? "s" : ""} · Live` : "No stream running"}
           </span>
         </div>
-        <span className="hero-soft">Earned so far</span>
-        <div
-          className="hero-ticker"
-          role="timer"
-          aria-live="off"
-          aria-label={`About ${formatDecimal(Math.floor(earned), 0)} of ${formatDecimal(total, 0)} tUSD earned`}
-        >
-          <RollingNumber text={main} />
-          <span className="hero-sub" aria-hidden="true">
-            {sub}
-          </span>
-          <span className="hero-unit" aria-hidden="true">
-            tUSD
-          </span>
-        </div>
         {schedules.length > 0 ? (
           <>
+            <span className="hero-soft">Earned so far</span>
+            <div
+              className="hero-ticker"
+              role="timer"
+              aria-live="off"
+              aria-label={`About ${formatDecimal(Math.floor(earned), 0)} of ${formatDecimal(total, 0)} tUSD earned`}
+            >
+              <RollingNumber text={main} />
+              <span className="hero-sub" aria-hidden="true">
+                {sub}
+              </span>
+              <span className="hero-unit" aria-hidden="true">
+                tUSD
+              </span>
+            </div>
             <div className="hero-meta">
               <span className="rate-pill">+{formatRate(rate)} tUSD / sec</span>
               <span className="hero-soft">
@@ -573,10 +596,16 @@ function Hero({
             </div>
           </>
         ) : (
-          <p className="hero-soft">
-            No pay streams yet. Share your Pay Account ID{" "}
-            <span className="mono">{shorten(accountId, 8, 4)}</span> with your employer to get started.
-          </p>
+          // Nothing on chain says whether streams were here before: a stream withdrawn in full leaves no trace.
+          <>
+            <strong className="hero-name">No running streams</strong>
+            <p className="hero-soft">
+              {paidBefore
+                ? "Streams you have withdrawn in full are no longer listed. New pay shows up here when your employer starts a stream to "
+                : "Pay shows up here when your employer starts a stream to your Pay Account ID "}
+              <span className="mono">{shorten(accountId, 8, 4)}</span>.
+            </p>
+          </>
         )}
         {withdraw}
       </div>
@@ -597,8 +626,22 @@ function WithdrawBar({
   disabled: boolean;
   onWithdraw: () => void;
 }) {
+  // On phones the bar is fixed above the tab bar, and its height changes with the split line:
+  // publish it, so the footer and the transaction card stay clear of it (globals.css, --dock-h).
+  const dock = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = dock.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const root = document.documentElement;
+    const observer = new ResizeObserver(() => root.style.setProperty("--dock-h", `${Math.ceil(el.offsetHeight)}px`));
+    observer.observe(el);
+    return () => {
+      observer.disconnect();
+      root.style.removeProperty("--dock-h");
+    };
+  }, []);
   return (
-    <div className="withdraw-dock">
+    <div className="withdraw-dock" ref={dock}>
       <span className="stack-xxs grow">
         <span className="dock-label">Available to withdraw</span>
         <strong className="dock-amount num">{formatAmount(amount)} tUSD</strong>

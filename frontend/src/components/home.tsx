@@ -3,11 +3,11 @@
 import Link from "next/link";
 import { type ReactNode, useEffect, useState } from "react";
 
-import { fetchParams } from "@/lib/chain";
 import { formatAmount, formatBps } from "@/lib/format";
-import { useChain, useLoad } from "@/lib/hooks";
+import { useChain, useSettings } from "@/lib/hooks";
 
 import { Check } from "./icons";
+import { ThemeToggle } from "./theme";
 import { formatDecimal, useTick } from "./ticker";
 
 // The landing page. Its protocol terms are read live from Settings; the hero
@@ -110,7 +110,7 @@ function MockRow({ label, value, tone }: { label: string; value: ReactNode; tone
 
 export function Home() {
   const { chain, error: chainError } = useChain();
-  const params = useLoad(chain ? () => fetchParams(chain) : null, [chain]);
+  const params = useSettings(chain);
   const p = params.data;
   const scrolled = useScrolled(80);
 
@@ -149,6 +149,7 @@ export function Home() {
           <a href="#safe">Safety</a>
           <a href="#faq">FAQ</a>
         </nav>
+        <ThemeToggle />
         <Link href="/worker" className="btn btn-light">
           Open the app
         </Link>

@@ -4,9 +4,9 @@ import Link from "next/link";
 import { type FormEvent, useMemo, useState } from "react";
 
 import { listAccounts } from "@/lib/api";
-import { asParams, type Chain, fetchAllStreams, fetchParams } from "@/lib/chain";
+import { asParams, type Chain, fetchAllStreams } from "@/lib/chain";
 import { formatAmount, formatTime, parseAmount, shorten } from "@/lib/format";
-import { useChain, useLoad, useNow } from "@/lib/hooks";
+import { useChain, useLoad, useNow, useSettings } from "@/lib/hooks";
 import { useWallet } from "@/lib/wallet";
 
 import { ConnectCard } from "./connect";
@@ -45,9 +45,11 @@ export function EmployerView() {
   const { chain, error: chainError } = useChain();
   const { wallet, balance } = useWallet();
   const accounts = useLoad(() => listAccounts(), []);
-  const params = useLoad(chain ? () => fetchParams(chain) : null, [chain]);
+  const params = useSettings(chain);
   const streams = useLoad(chain && wallet ? () => fetchAllStreams(chain) : null, [chain, wallet?.keyHash]);
   const flow = useTxFlow(streams.reload);
+  // Refresh reads the registered accounts too: a worker may have opened one since.
+  const refresh = () => Promise.all([streams.reload(), accounts.reload(), params.reload()]);
 
   const [accountId, setAccountId] = useState("");
   const [amount, setAmount] = useState("1000");
@@ -101,7 +103,7 @@ export function EmployerView() {
       <PageHead
         eyebrow="Employer"
         title="Pay your team"
-        lead="Stream tUSD to a worker's Pay Account. Pay is earned second by second until the end of the period; a day after the end you can recover whatever the worker has not withdrawn."
+        lead="Stream tUSD to a worker's Pay Account. Pay is earned second by second until the end of the period; from a day after the end, you may take back whatever the worker has not withdrawn (not available in this app yet)."
       />
       <ErrorLine message={chainError} />
       {!wallet && <ConnectCard why="Connect your wallet to start pay streams and follow them." />}
@@ -130,7 +132,10 @@ export function EmployerView() {
                   ))}
                 </select>
                 <span className="hint">
-                  Workers open a Pay Account on the <Link href="/worker">Worker</Link> page; it is listed here once open.
+                  Workers open a Pay Account on the <Link href="/worker">Worker</Link> page; it is listed here once open.{" "}
+                  <button type="button" className="btn-link" onClick={accounts.reload} disabled={accounts.loading}>
+                    {accounts.loading ? "Loading…" : "Refresh the list"}
+                  </button>
                 </span>
                 <ErrorLine message={accounts.error} />
               </div>
@@ -167,12 +172,15 @@ export function EmployerView() {
               )}
               {durationOk && (
                 <p className="muted small">
-                  Ends about {formatTime(Date.now() + length * UNITS[unit])}; unclaimed pay becomes recoverable a day
-                  later. The full amount leaves your wallet now, and the stream also holds 2 tADA (the ledger&apos;s
-                  minimum for an output with a datum).
+                  Ends about {formatTime(Date.now() + length * UNITS[unit])}; a day later you may take back unclaimed
+                  pay (not available in this app yet). The full amount leaves your wallet now, and the stream also holds
+                  2 tADA (the ledger&apos;s minimum for an output with a datum).
                 </p>
               )}
-              <ErrorLine message={params.error && `Could not read the protocol settings: ${params.error}`} />
+              <ErrorLine
+                message={params.error && `Could not read the protocol settings: ${params.error}`}
+                onRetry={() => void params.reload()}
+              />
               <button
                 className="btn btn-primary btn-lg"
                 type="submit"
@@ -189,7 +197,7 @@ export function EmployerView() {
               <h2 id="your-streams">Your streams</h2>
               <span className="row-icon">
                 <span className="muted small">{mine.length}</span>
-                <button type="button" className="btn btn-ghost btn-sm" onClick={streams.reload} disabled={streams.loading}>
+                <button type="button" className="btn btn-ghost btn-sm" onClick={refresh} disabled={streams.loading}>
                   {streams.loading ? "Loading…" : "Refresh"}
                 </button>
               </span>
@@ -203,17 +211,21 @@ export function EmployerView() {
                 accountLabel={(h) => labels.get(h)}
                 empty={
                   <>
-                    <strong>No pay streams yet</strong>
+                    <strong>No running streams</strong>
                     <span className="muted">
                       Start one and your worker sees their pay arrive every second, ready to withdraw whenever they like.
+                      A stream withdrawn in full is no longer listed.
                     </span>
                   </>
                 }
               />
             )}
             <div className="card-foot small muted">
-              Workers withdraw and take advances on their own. You never need to approve anything after the stream
-              starts. Streams funded from your <Link href="/treasury">treasury</Link> are listed here too.
+              {/* One item, so the row's spacing does not pull the sentence apart around the link. */}
+              <span>
+                Workers withdraw and take advances on their own. You never need to approve anything after the stream
+                starts. Streams funded from your <Link href="/treasury">treasury</Link> are listed here too.
+              </span>
             </div>
           </section>
         </div>

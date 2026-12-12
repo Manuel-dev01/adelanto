@@ -2,6 +2,7 @@
 
 import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 
+import { plainError } from "@/lib/errors";
 import { shorten } from "@/lib/format";
 
 import { ArrowUpRight, Check, Copy, X } from "./icons";
@@ -138,12 +139,31 @@ export function TxLink({ url, hash, label }: { url: string; hash?: string; label
   );
 }
 
-export function ErrorLine({ message }: { message: string | null }) {
-  return message ? (
-    <p className="error-text" role="alert">
-      {message}
-    </p>
-  ) : null;
+/** An error, in plain words (see plainError), with the raw text behind Details and an optional Retry. */
+export function ErrorLine({ message, onRetry }: { message: string | null; onRetry?: () => void }) {
+  if (!message) return null;
+  const { text, detail } = plainError(message);
+  return (
+    <div className="error-text" role="alert">
+      <span>
+        {text}
+        {onRetry && (
+          <>
+            {" "}
+            <button type="button" className="btn-link" onClick={onRetry}>
+              Retry
+            </button>
+          </>
+        )}
+      </span>
+      {detail && (
+        <details className="tx-details">
+          <summary>Details</summary>
+          <code>{detail}</code>
+        </details>
+      )}
+    </div>
+  );
 }
 
 export function CopyButton({ value, label = "Copy" }: { value: string; label?: string }) {

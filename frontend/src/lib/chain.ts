@@ -81,7 +81,19 @@ export type AccountView = {
   streams: Stream[];
   /** The chain's time when read (latest block, slot start). */
   now: number;
+  /** The local clock when read. */
+  readAt: number;
 };
+
+/**
+ * The chain's time `localNow`, estimated from a view: its block time moved on
+ * by the local time since it was read, never past the local clock.
+ * Transactions are built at the latest block's time, which trails the local
+ * clock, so this is closer to what they release than the local clock is.
+ */
+export function chainTimeAt(view: Pick<AccountView, "now" | "readAt">, localNow: number): number {
+  return Math.min(localNow, view.now + Math.max(0, localNow - view.readAt));
+}
 
 export async function fetchAccount(chain: Chain, params: AccountParamsJson): Promise<AccountView> {
   const scripts = chain.adelanto.account(asParams(params));
@@ -100,6 +112,7 @@ export async function fetchAccount(chain: Chain, params: AccountParamsJson): Pro
     stateUtxo: state?.utxo ?? null,
     streams,
     now,
+    readAt: Date.now(),
   };
 }
 
@@ -108,12 +121,22 @@ export function streamTotal(stream: Stream, policyId: string, assetName: string)
   return stream.datum.vesting.find((a) => a.policyId === policyId && a.assetName === assetName)?.total ?? 0n;
 }
 
-/** Every stream at the vesting address, decoded (any beneficiary). */
+/**
+ * Every stream at the vesting address, decoded (any beneficiary), that counts
+ * as a stream now: as the client's fetchStreams, a UTxO anyone locked that
+ * does not count (`countsAsStream`) is left out of every figure.
+ */
 export async function fetchAllStreams(chain: Chain): Promise<Stream[]> {
-  const utxos = await chain.provider.fetchAddressUTxOs(chain.adelanto.vestingAddress);
+  const [utxos, asset] = await Promise.all([
+    chain.provider.fetchAddressUTxOs(chain.adelanto.vestingAddress),
+    chain.adelanto.streamAsset(),
+  ]);
+  const now = Date.now();
   return utxos.flatMap((utxo) => {
     const datum = utxo.output.plutusData ? chain.offchain.decodeVestingDatum(utxo.output.plutusData) : null;
-    return datum === null ? [] : [{ utxo, datum }];
+    if (datum === null) return [];
+    const stream = { utxo, datum };
+    return chain.offchain.countsAsStream(stream, asset, now) ? [stream] : [];
   });
 }
 

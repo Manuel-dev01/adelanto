@@ -64,6 +64,30 @@ export async function send<T>({ path, body, auth, read }: SignedChange<T>): Prom
   return read(await post<unknown>(path, { ...body, auth }));
 }
 
+/** A failure worth sending the same signed change again for: the request may not have arrived. */
+export function retriable(error: unknown): boolean {
+  if (error instanceof TypeError) return true;
+  const message = error instanceof Error ? error.message : String(error);
+  return /answered 5\d\d|server is busy|timed? ?out|network|failed to fetch/i.test(message);
+}
+
+/**
+ * `send`, tried again after a network or server failure, waiting `delays`
+ * between tries. Other refusals are thrown at once. A signature is accepted
+ * once, so a change the server did read is refused on a retry; the caller then
+ * signs a new one.
+ */
+export async function sendWithRetry<T>(change: SignedChange<T>, delays: number[] = [1_500, 4_000]): Promise<T> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await send(change);
+    } catch (error) {
+      if (attempt >= delays.length || !retriable(error)) throw error;
+      await new Promise((r) => setTimeout(r, delays[attempt]));
+    }
+  }
+}
+
 /** List a Pay Account (signed by its owner). */
 export const registerAccount = (input: {
   params: AccountParamsJson;

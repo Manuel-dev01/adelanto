@@ -19,6 +19,9 @@ export const metadata: Metadata = {
 export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
+  // Lets env(safe-area-inset-*) work: the tab bar and Withdraw bar clear the home indicator, and
+  // the header, pages and bars keep clear of a landscape notch (globals.css).
+  viewportFit: "cover",
   themeColor: "#081024",
 };
 

@@ -1,12 +1,13 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import type { ClaimPlan } from "adelanto-off-chain";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { type Chain, loadChain } from "@/lib/chain";
-import type { TxState } from "@/lib/hooks";
+import { type Chain, fetchParams, loadChain } from "@/lib/chain";
+import { SETTINGS_RETRY_MS, type TxState, txTiming, useSettings } from "@/lib/hooks";
 import { WalletProvider } from "@/lib/wallet";
 
+import { OfferReview } from "./advance";
 import { WithdrawDialog } from "./claim";
 import { ConnectCard } from "./connect";
 import { EmployerView } from "./employer";
@@ -16,8 +17,8 @@ import { LenderView } from "./lender";
 import { ThemeToggle } from "./theme";
 import { earnedAt, formatRate, nowMarkerLeft, ratePerSecond, RollingNumber } from "./ticker";
 import { TreasuryView } from "./treasury";
-import { nextStep, type TxAction, type TxFlow, TxProgress, useTxFlow } from "./tx";
-import { Dialog, Segments, Steps } from "./ui";
+import { failedSegment, nextStep, type TxAction, type TxFlow, TxProgress, useTxFlow } from "./tx";
+import { Dialog, ErrorLine, Segments, Steps } from "./ui";
 import { WorkerView } from "./worker";
 
 // Smoke renders, offline and without a wallet: every request fails, as it
@@ -28,7 +29,7 @@ vi.mock("next/navigation", () => ({ usePathname: () => "/worker" }));
 // The real chain loader, which a test can stand in for once.
 vi.mock("@/lib/chain", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/chain")>();
-  return { ...actual, loadChain: vi.fn(actual.loadChain) };
+  return { ...actual, loadChain: vi.fn(actual.loadChain), fetchParams: vi.fn(actual.fetchParams) };
 });
 
 beforeEach(() => {
@@ -133,7 +134,7 @@ function fakeFlow(state: TxState, extra: Partial<TxFlow> = {}): TxFlow {
     step: "building",
     fee: null,
     summary: null,
-    busy: state.phase === "working",
+    busy: state.phase === "working" || state.phase === "submitted",
     reset: vi.fn(),
     retry: vi.fn(),
     run: vi.fn(),
@@ -230,6 +231,145 @@ describe("transaction progress", () => {
     } finally {
       vi.mocked(loadChain).mockRestore();
     }
+  });
+});
+
+describe("after a transaction is submitted", () => {
+  const url = "https://preprod.cardanoscan.io/transaction/abcdef0123456789";
+
+  it("says when it was not seen, links the explorer and can be dismissed", () => {
+    const flow = fakeFlow({ phase: "unseen", label: "Withdraw", txHash: "abcdef0123456789", url });
+    render(<TxProgress flow={flow} />);
+    expect(screen.getByText("Not seen yet")).toBeTruthy();
+    expect(screen.getByText(/check the explorer before you try again/)).toBeTruthy();
+    expect(screen.getByRole("link").getAttribute("href")).toBe(url);
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+    expect(flow.reset).toHaveBeenCalled();
+  });
+
+  it("tells the worker to decline an offer that went out of date", () => {
+    expect(nextStep("This offer is out of date: something it spends was spent. BadInputsUTxO").text).toMatch(
+      /Decline it and ask again/,
+    );
+  });
+
+  it("keeps the action disabled until confirmed and the page has reloaded", async () => {
+    const timing = { ...txTiming };
+    txTiming.pollMs = 1;
+    vi.mocked(loadChain).mockResolvedValue({
+      config: { explorer: "https://explorer" },
+      provider: { fetchTxInfo: async () => ({}) },
+    } as unknown as Chain);
+    let finishReload!: () => void;
+    const reloaded = new Promise<void>((resolve) => (finishReload = resolve));
+    function Probe() {
+      const flow = useTxFlow(() => reloaded);
+      return (
+        <>
+          <button type="button" disabled={flow.busy} onClick={() => void flow.run("Withdraw", async () => "ab12")}>
+            Withdraw
+          </button>
+          <TxProgress flow={flow} />
+        </>
+      );
+    }
+    try {
+      withWallet(<Probe />);
+      const button = screen.getByRole("button", { name: "Withdraw" }) as HTMLButtonElement;
+      fireEvent.click(button);
+      expect(await screen.findByText("Confirmed")).toBeTruthy();
+      // Confirmed, but the page has not read the chain again yet.
+      expect(button.disabled).toBe(true);
+      await act(async () => finishReload());
+      await waitFor(() => expect(button.disabled).toBe(false));
+    } finally {
+      Object.assign(txTiming, timing);
+      vi.mocked(loadChain).mockRestore();
+    }
+  });
+});
+
+describe("where a transaction failed", () => {
+  it("marks the segment that failed", () => {
+    expect(failedSegment("building", "Failed to fetch")).toBe(0);
+    expect(failedSegment("message", "The signed message has expired")).toBe(1);
+    expect(failedSegment("wallet", "SIGN_DECLINED: user declined sign tx")).toBe(1);
+    expect(failedSegment("wallet", "Wallet error -1: account changed")).toBe(1);
+    expect(failedSegment("wallet", "SUBMIT_FAILED: BadInputsUTxO")).toBe(2);
+  });
+
+  it("shows the failed segment in red, not the first one", () => {
+    const state: TxState = { phase: "error", label: "Fund", message: "SUBMIT_FAILED: BadInputsUTxO" };
+    const { container } = render(<TxProgress flow={fakeFlow(state, { step: "wallet" })} />);
+    const segments = [...container.querySelectorAll(".tx-seg")];
+    expect(segments.map((el) => el.classList.contains("bad"))).toEqual([false, false, true, false]);
+  });
+});
+
+describe("error lines", () => {
+  it("shows a provider error in plain words, with the raw text behind Details and a Retry", () => {
+    const onRetry = vi.fn();
+    const raw = 'Could not read the protocol settings: {"status":502,"data":{"error":"Bad Gateway"}}';
+    render(<ErrorLine message={raw} onRetry={onRetry} />);
+    expect(screen.getByRole("alert").textContent).toMatch(/The chain provider didn't answer \(502\)/);
+    expect(screen.getByText("Details")).toBeTruthy();
+    expect(screen.getByText(raw)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(onRetry).toHaveBeenCalled();
+  });
+});
+
+describe("protocol settings", () => {
+  afterEach(() => vi.useRealTimers());
+
+  it("retries a failed read, and keeps trying until it works", async () => {
+    vi.useFakeTimers();
+    const settings = { params: "ok" } as never;
+    const read = vi.mocked(fetchParams);
+    // The first read and its two quick retries fail; the next round works.
+    read.mockRejectedValueOnce(new Error("The chain provider answered 502"));
+    read.mockRejectedValueOnce(new Error("The chain provider answered 502"));
+    read.mockRejectedValueOnce(new Error("The chain provider answered 502"));
+    read.mockResolvedValue(settings);
+    try {
+      const chain = {} as Chain;
+      const { result } = renderHook(() => useSettings(chain));
+      await act(() => vi.advanceTimersByTimeAsync(4_000));
+      expect(read).toHaveBeenCalledTimes(3);
+      expect(result.current.error).toMatch(/502/);
+      expect(result.current.data).toBeNull();
+      await act(() => vi.advanceTimersByTimeAsync(SETTINGS_RETRY_MS));
+      expect(read).toHaveBeenCalledTimes(4);
+      expect(result.current.error).toBeNull();
+      expect(result.current.data).toBe(settings);
+      // No more reads once it has worked.
+      await act(() => vi.advanceTimersByTimeAsync(SETTINGS_RETRY_MS * 2));
+      expect(read).toHaveBeenCalledTimes(4);
+    } finally {
+      read.mockRestore();
+    }
+  });
+});
+
+describe("offer review", () => {
+  const terms = { principalToYou: 100n, debt: 102n, lenderAddress: null, stateKept: true, missing: ["owner"] };
+  const offer = { built: { txHash: "ab12" } as never, terms };
+  const props = { principal: 100n, owner: "owner", busy: false, onApprove: vi.fn(), onDecline: vi.fn() };
+
+  it("always offers Decline, also when the offer can't be read", () => {
+    render(<OfferReview {...props} offer={null} error="built.signers is none" outOfDate={null} />);
+    expect(screen.getByText(/Could not read the offer/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Decline" }));
+    expect(props.onDecline).toHaveBeenCalled();
+  });
+
+  it("disables Approve on an out-of-date offer and says why", () => {
+    render(<OfferReview {...props} offer={offer} error={null} outOfDate="Your Pay Account changed" />);
+    expect(screen.getByText(/This offer is out of date: Your Pay Account changed/)).toBeTruthy();
+    expect((screen.getByRole("button", { name: /Approve/ }) as HTMLButtonElement).disabled).toBe(true);
+    cleanup();
+    render(<OfferReview {...props} offer={offer} error={null} outOfDate={null} />);
+    expect((screen.getByRole("button", { name: /Approve/ }) as HTMLButtonElement).disabled).toBe(false);
   });
 });
 

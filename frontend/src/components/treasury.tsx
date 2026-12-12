@@ -3,10 +3,11 @@
 import Link from "next/link";
 import { type FormEvent, useEffect, useMemo, useState } from "react";
 
-import { listAccounts, listTreasuries, registerTreasury, send } from "@/lib/api";
-import { asParams, type Chain, fetchParams } from "@/lib/chain";
+import { listAccounts, listTreasuries, registerTreasury, sendWithRetry, type SignedChange } from "@/lib/api";
+import { asParams, type Chain } from "@/lib/chain";
+import { errorMessage, plainError } from "@/lib/errors";
 import { formatAda, formatAmount, formatTime, parseAmount, shorten } from "@/lib/format";
-import { useChain, useLoad } from "@/lib/hooks";
+import { useChain, useLoad, useSettings } from "@/lib/hooks";
 import { signChange } from "@/lib/sign";
 import type { TreasuryDeploymentJson, TreasuryRecord } from "@/lib/types";
 import { type ConnectedWallet, useWallet } from "@/lib/wallet";
@@ -55,7 +56,7 @@ export function TreasuryView() {
       <PageHead
         eyebrow="Employer"
         title="Treasury"
-        lead="Keep payroll in a treasury that can only pay into pay streams. Money leaves it only as a stream to a worker's Pay Account, locked by you, so you can always recover what goes unclaimed. Anyone can deposit."
+        lead="Keep payroll in a treasury that can only pay into pay streams. Money leaves it only as a stream to a worker's Pay Account, locked by you, so from a day after a stream ends you may take back what goes unclaimed (not available in this app yet). Anyone can deposit."
       />
       <ErrorLine message={chainError} />
 
@@ -89,7 +90,12 @@ export function TreasuryView() {
 
 // ------------------------------------------------------------------ create
 
-type Pending = { settings: TreasuryDeploymentJson["settings"]; txHash: string };
+type Pending = {
+  settings: TreasuryDeploymentJson["settings"];
+  txHash: string;
+  /** The treasury, once created on chain, until it is listed here (`saved`: its record is, awaiting the confirmation). */
+  created?: { deployment: TreasuryDeploymentJson; createTxHash: string; label: string; saved?: boolean };
+};
 
 const pendingKey = (keyHash: string) => `adelanto.treasury.pending.${keyHash}`;
 
@@ -111,12 +117,21 @@ function savePending(keyHash: string, pending: Pending | null) {
   }
 }
 
-function CreateTreasury({ chain, wallet, onCreated }: { chain: Chain; wallet: ConnectedWallet; onCreated: () => void }) {
+function CreateTreasury({ chain, wallet, onCreated }: { chain: Chain; wallet: ConnectedWallet; onCreated: () => unknown }) {
   const [pending, setPending] = useState<Pending | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
   const [label, setLabel] = useState("Payroll treasury");
   const [maxFee, setMaxFee] = useState("3");
   const launch = useTxFlow();
-  const create = useTxFlow(onCreated);
+  // The list is read again only once the creation is confirmed: listing it
+  // earlier would replace this card, and its progress, with a treasury the
+  // chain does not show yet.
+  const create = useTxFlow(() => {
+    const now = loadPending(wallet.keyHash);
+    if (now?.created?.saved) savePending(wallet.keyHash, null);
+    return onCreated();
+  });
 
   useEffect(() => setPending(loadPending(wallet.keyHash)), [wallet.keyHash]);
 
@@ -150,11 +165,49 @@ function CreateTreasury({ chain, wallet, onCreated }: { chain: Chain; wallet: Co
       signing(built);
       await built.sign();
       await built.submit();
-      await send(listing);
-      savePending(wallet.keyHash, null);
+      // The treasury exists from here on: a failure to save its record must
+      // not read as a failed transaction, nor invite creating a second one.
+      const created = { deployment, createTxHash: built.txHash, label };
+      const next = { ...pending, created };
+      savePending(wallet.keyHash, next);
+      setPending(next);
+      await save(created, listing, false);
       return built.txHash;
     });
   }
+
+  /**
+   * Save the created treasury's record: with the change signed before the
+   * transaction, or a new signature. `show` lists it at once (Save again);
+   * during the creation the list waits for the confirmation instead.
+   */
+  async function save(created: NonNullable<Pending["created"]>, signed?: SignedChange<TreasuryRecord>, show = true) {
+    setSaving(true);
+    setSaveError(null);
+    try {
+      await sendWithRetry(
+        signed ??
+          (await signChange(
+            wallet,
+            registerTreasury({ deployment: created.deployment, label: created.label, createTxHash: created.createTxHash }),
+          )),
+      );
+      const next: Pending = { ...(loadPending(wallet.keyHash) ?? pending!), created: { ...created, saved: true } };
+      if (show) {
+        savePending(wallet.keyHash, null);
+        void onCreated();
+      } else {
+        savePending(wallet.keyHash, next);
+      }
+      setPending(next);
+    } catch (error) {
+      setSaveError(errorMessage(error));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  const created = pending?.created ?? null;
 
   return (
     <section className="card split-card" aria-labelledby="create-title">
@@ -207,9 +260,25 @@ function CreateTreasury({ chain, wallet, onCreated }: { chain: Chain; wallet: Co
           </div>
           {!feeOk && <p className="error-text">Enter a fee cap from 0.5 to 10 tADA.</p>}
           {pending && !launched && <p className="muted small">Waiting for the members&apos; record to be confirmed…</p>}
-          <button className="btn btn-primary self-start" type="submit" disabled={!launched || !feeOk || create.busy}>
-            Create treasury
-          </button>
+          {created?.saved ? (
+            <p className="muted small">Saved. It is listed here as soon as the transaction is confirmed.</p>
+          ) : created ? (
+            <Notice tone="warn">
+              The treasury was created on chain but not saved here{saveError ? `: ${plainError(saveError).text}` : "."}{" "}
+              <button
+                type="button"
+                className="btn-link"
+                onClick={() => void save(created)}
+                disabled={saving || create.state.phase === "working"}
+              >
+                {saving ? "Saving…" : "Save again"}
+              </button>
+            </Notice>
+          ) : (
+            <button className="btn btn-primary self-start" type="submit" disabled={!launched || !feeOk || create.busy}>
+              Create treasury
+            </button>
+          )}
           <TxProgress flow={create} />
         </form>
       </div>
@@ -243,34 +312,47 @@ function TreasuryRules() {
 
 function TreasuryPanel({ chain, wallet, record }: { chain: Chain; wallet: ConnectedWallet; record: TreasuryRecord }) {
   const { refreshBalance } = useWallet();
-  const params = useLoad(() => fetchParams(chain), [chain]);
+  const params = useSettings(chain);
   const unit = params.data ? params.data.streamPolicyId + params.data.streamAssetName : null;
   const holdings = useLoad(unit ? () => fetchHoldings(chain, record.deployment, unit) : null, [unit, record.id]);
+  // Bumped by Refresh, so the stream form reads the registered accounts again too.
+  const [round, setRound] = useState(0);
   const refresh = () => {
-    holdings.reload();
-    void refreshBalance();
+    setRound((r) => r + 1);
+    return Promise.all([holdings.reload(), refreshBalance(), params.reload()]);
   };
 
   const h = holdings.data;
   const isMember = h?.members.includes(wallet.keyHash) ?? false;
   const notFound = holdings.error !== null && /No treasury wallet|not on chain/.test(holdings.error);
 
+  // Just created: look again every 10 s until the chain shows it.
+  const { reload: reloadHoldings } = holdings;
+  useEffect(() => {
+    if (!notFound) return;
+    const timer = setInterval(() => void reloadHoldings(), 10_000);
+    return () => clearInterval(timer);
+  }, [notFound, reloadHoldings]);
+
   return (
     <>
       <section className="card" aria-labelledby="treasury-name">
         <header className="card-head">
           <h2 id="treasury-name">{record.label}</h2>
-          <button type="button" className="btn btn-ghost btn-sm" onClick={holdings.reload} disabled={holdings.loading}>
+          <button type="button" className="btn btn-ghost btn-sm" onClick={refresh} disabled={holdings.loading}>
             {holdings.loading ? "Loading…" : "Refresh"}
           </button>
         </header>
         <div className="card-body stack">
           {notFound ? (
             <Notice tone="warn">
-              The treasury is not on chain yet. If you just created it, wait for the next block and refresh.
+              The treasury is not on chain yet. If you just created it, this page checks again every 10 seconds.
             </Notice>
           ) : (
-            <ErrorLine message={holdings.error ?? (params.error && `Could not read the protocol settings: ${params.error}`)} />
+            <ErrorLine
+              message={holdings.error ?? (params.error && `Could not read the protocol settings: ${params.error}`)}
+              onRetry={() => void refresh()}
+            />
           )}
           <div className="stat-grid">
             <Stat label="tUSD" value={h ? formatAmount(h.tusd) : "…"} hint="Payroll, paid out as streams" />
@@ -309,6 +391,7 @@ function TreasuryPanel({ chain, wallet, record }: { chain: Chain; wallet: Connec
             isMember={isMember}
             policyId={params.data.streamPolicyId}
             assetName={params.data.streamAssetName}
+            round={round}
             onDone={refresh}
           />
         </div>
@@ -399,6 +482,7 @@ function FundStream({
   isMember,
   policyId,
   assetName,
+  round,
   onDone,
 }: {
   chain: Chain;
@@ -408,9 +492,11 @@ function FundStream({
   isMember: boolean;
   policyId: string;
   assetName: string;
-  onDone: () => void;
+  /** Changes on Refresh: read the registered accounts again. */
+  round: number;
+  onDone: () => unknown;
 }) {
-  const accounts = useLoad(() => listAccounts(), []);
+  const accounts = useLoad(() => listAccounts(), [round]);
   const [accountId, setAccountId] = useState("");
   const [amount, setAmount] = useState("500");
   const [duration, setDuration] = useState("60");
@@ -465,6 +551,12 @@ function FundStream({
               </option>
             ))}
           </select>
+          <span className="hint">
+            Not listed?{" "}
+            <button type="button" className="btn-link" onClick={accounts.reload} disabled={accounts.loading}>
+              {accounts.loading ? "Loading…" : "Refresh the list"}
+            </button>
+          </span>
           <ErrorLine message={accounts.error} />
         </div>
         <div className="field-grid">
@@ -497,8 +589,8 @@ function FundStream({
         {durationOk && (
           <p className="muted small">
             Ends about {formatTime(Date.now() + length * UNITS[unit])}. The treasury pays the stream, its{" "}
-            {formatAda(STREAM_LOVELACE)} tADA deposit and the fee; your wallet only signs and backs the transaction with
-            collateral (a UTxO of at least 5 tADA). Funded streams appear with your others on the{" "}
+            {formatAda(STREAM_LOVELACE)} tADA deposit and the fee; your wallet only signs, and needs a refundable deposit
+            for that: keep at least 5 tADA in your wallet. Funded streams appear with your others on the{" "}
             <Link href="/employer">Employer</Link> page.
           </p>
         )}

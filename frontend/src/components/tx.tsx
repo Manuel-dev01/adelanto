@@ -2,8 +2,9 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 
+import { isDeclined } from "@/lib/errors";
 import { formatAda, shorten } from "@/lib/format";
-import { type TxState, useTx } from "@/lib/hooks";
+import { type TxState, txTiming, useTx } from "@/lib/hooks";
 import { useWallet } from "@/lib/wallet";
 
 import { ArrowUpRight, Check, DotsThree, Warning, X } from "./icons";
@@ -35,16 +36,17 @@ export type TxFlow = ReturnType<typeof useTxFlow>;
 /** The provider can lag the block it just reported; read the balance again after this. */
 const BALANCE_RECHECK_MS = 8_000;
 
-export function useTxFlow(onConfirmed?: () => void) {
+export function useTxFlow(onConfirmed?: () => unknown) {
   const { refreshBalance } = useWallet();
   const refresh = useRef(refreshBalance);
   refresh.current = refreshBalance;
   // Every confirmed transaction changes the wallet, so its balance is read
-  // here rather than by each caller: once now and once a little later.
+  // here rather than by each caller: once now and once a little later. The
+  // action stays busy until the caller's reload (a promise, when it gives
+  // one) and this read have settled.
   const tx = useTx(() => {
-    onConfirmed?.();
-    void refresh.current();
     setTimeout(() => void refresh.current(), BALANCE_RECHECK_MS);
+    return Promise.all([onConfirmed?.(), refresh.current()]);
   });
   const [step, setStep] = useState<TxStep>("building");
   const [fee, setFee] = useState<bigint | null>(null);
@@ -89,6 +91,7 @@ function segmentIndex(state: TxState, step: TxStep): number {
     case "working":
       return step === "building" ? 0 : 1;
     case "submitted":
+    case "unseen":
       return 2;
     case "confirmed":
       return 4;
@@ -97,10 +100,21 @@ function segmentIndex(state: TxState, step: TxStep): number {
   }
 }
 
+/**
+ * The segment a failed action stopped at: Prepare while building, Wallet for
+ * a declined or failed prompt, Network when the transaction was signed and
+ * then refused on submit (the step is still "wallet" then).
+ */
+export function failedSegment(step: TxStep, message: string): number {
+  if (step === "building") return 0;
+  if (step === "message" || isDeclined(message) || /wallet|sign/i.test(message.slice(0, 60))) return 1;
+  return 2;
+}
+
 /** What to do after a failure, read from the error text. */
 export function nextStep(message: string): { text: string; faucet?: boolean } {
   const m = message.toLowerCase();
-  if (/(user|wallet).*(declin|reject|cancel|refus)|(declin|reject|cancel)ed by|declined to sign|code -?[23]\b/.test(m)) {
+  if (isDeclined(m)) {
     return { text: "You declined in your wallet, so nothing was sent. Try again when you are ready." };
   }
   // A signed message the app's server refused (lib/server/signed.ts).
@@ -108,6 +122,11 @@ export function nextStep(message: string): { text: string; faucet?: boolean } {
     return {
       text: "Adelanto did not accept the signed message. Check that the right wallet is connected and that your computer's clock is correct, then try again.",
     };
+  }
+  // A lender's offer whose coins (or the account's state) were spent since it
+  // was signed: approving it again can never work (see advance.tsx).
+  if (/offer is out of date/.test(m)) {
+    return { text: "This offer can no longer go through, and nothing was sent. Decline it and ask again." };
   }
   // The ledger names a spent input first; the collateral errors that follow it
   // come from the same missing coin, so this is checked before low funds.
@@ -150,8 +169,10 @@ export function TxProgress({ flow, floating = false }: { flow: TxFlow; floating?
   const elapsed = useElapsed(state.phase === "submitted");
   if (state.phase === "idle") return null;
 
-  const at = segmentIndex(state, step);
   const failed = state.phase === "error";
+  // A failure marks red the segment it stopped at; those before it were done.
+  const badAt = state.phase === "error" ? failedSegment(step, state.message) : -1;
+  const at = failed ? badAt : segmentIndex(state, step);
   const title =
     state.phase === "working"
       ? step === "building"
@@ -163,8 +184,17 @@ export function TxProgress({ flow, floating = false }: { flow: TxFlow; floating?
         ? "Submitted"
         : state.phase === "confirmed"
           ? "Confirmed"
-          : "Transaction failed";
-  const icon = state.phase === "confirmed" ? <Check size={14} weight="bold" /> : failed ? <Warning size={14} weight="fill" /> : <DotsThree size={16} weight="bold" />;
+          : state.phase === "unseen"
+            ? "Not seen yet"
+            : "Transaction failed";
+  const icon =
+    state.phase === "confirmed" ? (
+      <Check size={14} weight="bold" />
+    ) : failed || state.phase === "unseen" ? (
+      <Warning size={14} weight="fill" />
+    ) : (
+      <DotsThree size={16} weight="bold" />
+    );
   const help = failed ? nextStep(state.message) : null;
 
   return (
@@ -181,7 +211,7 @@ export function TxProgress({ flow, floating = false }: { flow: TxFlow; floating?
           <strong>{title}</strong>
           <span className="tx-label">{state.label}</span>
         </span>
-        {(state.phase === "confirmed" || failed) && (
+        {(state.phase === "confirmed" || state.phase === "unseen" || failed) && (
           <button type="button" className="icon-btn icon-btn-sm" onClick={reset} aria-label="Dismiss">
             <X size={16} aria-hidden="true" />
           </button>
@@ -190,7 +220,7 @@ export function TxProgress({ flow, floating = false }: { flow: TxFlow; floating?
       {summary && <p className="tx-summary">{summary}</p>}
       <div className="tx-steps" aria-hidden="true">
         {SEGMENTS.map((name, i) => {
-          const cls = failed && i === 2 ? "bad" : i < at ? "done" : i === at && !failed ? "current" : "";
+          const cls = failed && i === badAt ? "bad" : i < at ? "done" : i === at && !failed ? "current" : "";
           return (
             <span key={name} className={`tx-seg ${cls}`}>
               <span className="tx-seg-bar" />
@@ -217,7 +247,13 @@ export function TxProgress({ flow, floating = false }: { flow: TxFlow; floating?
           every 20 seconds; you can leave this page.
         </p>
       )}
-      {(state.phase === "submitted" || state.phase === "confirmed") && (
+      {state.phase === "unseen" && (
+        <p className="tx-note tx-next">
+          Not seen on chain after {Math.round(txTiming.giveUpMs / 60_000)} minutes, so this page stopped waiting and read
+          the chain again. It may still go through, or it may have been dropped: check the explorer before you try again.
+        </p>
+      )}
+      {(state.phase === "submitted" || state.phase === "confirmed" || state.phase === "unseen") && (
         <a className="ext-link tx-link" href={state.url} target="_blank" rel="noreferrer">
           View {shorten(state.txHash, 8, 6)} on the explorer <ArrowUpRight size={13} aria-hidden="true" />
           <span className="sr-only"> (opens in a new tab)</span>
