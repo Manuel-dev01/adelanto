@@ -1,5 +1,7 @@
 # Adelanto
 
+[![CI](https://github.com/Manuel-dev01/adelanto/actions/workflows/ci.yml/badge.svg)](https://github.com/Manuel-dev01/adelanto/actions/workflows/ci.yml) [![Devnet end-to-end](https://github.com/Manuel-dev01/adelanto/actions/workflows/devnet.yml/badge.svg)](https://github.com/Manuel-dev01/adelanto/actions/workflows/devnet.yml)
+
 **Your pay, the moment you earn it, and an advance when you need it sooner.**
 
 Adelanto ("advance" in Spanish) is earned-wage access on Cardano. An employer streams a worker's pay second by second in a stablecoin. The worker can withdraw what they have earned at any time. When they need money before payday, a lender advances part of the pay that has not been earned yet, and from then on every withdrawal repays the lender first until the advance is cleared. The chain enforces that order: the worker cannot route pay around the lender, and the lender can never take more than it is owed.
