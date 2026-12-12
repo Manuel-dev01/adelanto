@@ -367,8 +367,10 @@ export function TryGuide() {
       title: "Set collateral in Lace",
       body: (
         <>
-          In Lace, open Settings, then Collateral, and confirm. Lace sets 5 tADA aside, which smart-contract transactions
-          need. It stays yours.
+          Transactions that run smart contracts need about 5 tADA set aside as collateral. It stays yours. The first
+          time this app asks for it, Lace shows a collateral prompt: approve it (if no single coin fits, Lace offers a
+          small transaction to set the amount aside). Other wallets, such as Eternl, have a Collateral option in their
+          settings.
         </>
       ),
     },

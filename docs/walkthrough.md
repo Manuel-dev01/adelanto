@@ -41,7 +41,7 @@ Press **Connect Lace**, then **Get test money**. Lace asks you to sign a message
 
 ### 3. Set collateral in Lace
 
-In Lace, open Settings, then Collateral, and confirm. Lace sets 5 tADA aside, which transactions that run scripts need. It stays yours.
+Transactions that run scripts need about 5 tADA set aside as collateral; it stays yours. The first time the app asks for it, Lace shows a collateral prompt: approve it. If no single coin fits, Lace offers a small transaction to set the amount aside ([Lace 1.5 release notes](https://www.lace.io/blog/lace-1-5-release)). Other wallets, such as Eternl, have a Collateral option in their settings.
 
 ### 4. Open a Pay Account
 

@@ -34,7 +34,7 @@ On the hosted app, **https://adelanto-sandy.vercel.app/try** walks you through t
 
 1. Install [Lace](https://www.lace.io) and switch it to the Preprod network.
 2. Connect, and press **Get test money**. The demo wallet sends 1,000 tUSD and 25 tADA, once a day per wallet.
-3. Set collateral in Lace (5 tADA). Lace needs it to sign script transactions.
+3. Allow collateral (about 5 tADA, which stays yours). Lace asks for it with a prompt the first time the app needs it; approve it.
 4. Open a Pay Account on the Worker page.
 5. Press **Start a demo pay stream**. Acting as an employer would, the demo wallet streams 300 tUSD over 30 minutes to the account, and you watch it arrive.
 6. Withdraw what has been earned.
