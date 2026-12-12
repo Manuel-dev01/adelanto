@@ -1,8 +1,8 @@
 // @vitest-environment node
 import { pubKeyAddress, serializeAddressObj } from "@meshsdk/core";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { type Actor, applyAction, createRequest, publicAdvance } from "./advances";
+import { type Actor, applyAction, checkOffer, createRequest, publicAdvance, resolveOnChain } from "./advances";
 import { LIMITS, RequestError, type StoreData } from "./store";
 
 const ACCOUNT = "ab".repeat(28);
@@ -145,5 +145,95 @@ describe("per-party caps", () => {
     }
     const next = createRequest(data, "ff".repeat(28), "100", 1);
     expect(refused(() => applyAction(data, next.id, offer, 2, as(LENDER_KEY))).status).toBe(429);
+  });
+});
+
+describe("reading an offer's inputs from the chain", () => {
+  const saved = { ...process.env };
+  const config = {
+    CARDANO_NETWORK: "preprod",
+    ADELANTO_SETTINGS_SEED_TX: "00".repeat(32),
+    ADELANTO_SETTINGS_SEED_INDEX: "0",
+    ADELANTO_SETTINGS_AUTH_KEY_HASH: "00".repeat(28),
+    ADELANTO_TUSD_UNIT: `${"07".repeat(28)}74555344`,
+  };
+  const HASH = "aa".repeat(32);
+  afterEach(() => {
+    process.env = { ...saved };
+    vi.unstubAllGlobals();
+  });
+
+  it("reads Koios utxo_info, keeping only the outputs asked for", async () => {
+    Object.assign(process.env, config, { BLOCKFROST_PROJECT_ID: "", KOIOS_URL: "https://koios.example/api/v1" });
+    const fetch = vi.fn(async () =>
+      Response.json([
+        { tx_hash: HASH, tx_index: 1, address: LENDER, value: "5000000", asset_list: [{ policy_id: "07".repeat(28), asset_name: "74555344", quantity: "9" }] },
+        { tx_hash: HASH, tx_index: 7, address: LENDER, value: "1", asset_list: null },
+      ]),
+    );
+    vi.stubGlobal("fetch", fetch);
+    const found = await resolveOnChain([{ txHash: HASH, outputIndex: 1 }]);
+    expect(found).toEqual([
+      {
+        input: { txHash: HASH, outputIndex: 1 },
+        output: {
+          address: LENDER,
+          amount: [
+            { unit: "lovelace", quantity: "5000000" },
+            { unit: `${"07".repeat(28)}74555344`, quantity: "9" },
+          ],
+        },
+      },
+    ]);
+    const [url, init] = fetch.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe("https://koios.example/api/v1/utxo_info");
+    expect(JSON.parse(String(init.body))).toEqual({ _utxo_refs: [`${HASH}#1`], _extended: true });
+  });
+
+  it("reads Blockfrost outputs per transaction, leaving out an unknown one", async () => {
+    Object.assign(process.env, config, { BLOCKFROST_PROJECT_ID: "preprodKey", BLOCKFROST_URL: "" });
+    const other = "bb".repeat(32);
+    const fetch = vi.fn(async (url: string) =>
+      url.includes(other)
+        ? new Response("not found", { status: 404 })
+        : Response.json({ outputs: [{ address: LENDER, output_index: 0, amount: [{ unit: "lovelace", quantity: "3" }] }] }),
+    );
+    vi.stubGlobal("fetch", fetch);
+    const found = await resolveOnChain([
+      { txHash: HASH, outputIndex: 0 },
+      { txHash: other, outputIndex: 0 },
+    ]);
+    expect(found).toEqual([
+      { input: { txHash: HASH, outputIndex: 0 }, output: { address: LENDER, amount: [{ unit: "lovelace", quantity: "3" }] } },
+    ]);
+    expect(fetch.mock.calls[0]![0]).toBe(`https://cardano-preprod.blockfrost.io/api/v0/txs/${HASH}/utxos`);
+  });
+
+  it("throws when the provider fails, so the offer is not judged on a partial read", async () => {
+    Object.assign(process.env, config, { BLOCKFROST_PROJECT_ID: "" });
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("busy", { status: 502 })));
+    await expect(resolveOnChain([{ txHash: HASH, outputIndex: 0 }])).rejects.toThrow(/answered 502/);
+  });
+
+  it("answers 400 for junk before reading the chain", async () => {
+    Object.assign(process.env, config);
+    const resolve = vi.fn(async () => []);
+    const advance = { id: "x", accountId: ACCOUNT, principal: "100", status: "requested" as const, createdAt: 0, updatedAt: 0 };
+    const account = {
+      id: ACCOUNT,
+      label: "Test",
+      createdAt: 0,
+      params: {
+        owner: WORKER,
+        seed: { txHash: "00".repeat(32), outputIndex: 0 },
+        settingsPolicyId: "00".repeat(28),
+        settingsTokenName: "",
+        vestingHash: "00".repeat(28),
+      },
+    };
+    const error = await checkOffer(advance, account as never, { tx: TX, lenderAddress: LENDER, debt: "102" }, resolve).catch((e) => e);
+    expect(error).toBeInstanceOf(RequestError);
+    expect(error.status).toBe(400);
+    expect(resolve).not.toHaveBeenCalled();
   });
 });

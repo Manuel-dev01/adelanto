@@ -28,6 +28,20 @@ export function available(plan: ClaimPlan | null): bigint {
   return plan && plan.claimed > 0n ? plan.claimed : 0n;
 }
 
+/**
+ * One withdrawal takes pay from a limited number of streams; what it leaves
+ * comes with the next one. A sentence saying so, or null when nothing waits.
+ */
+export function waitingNote(plan: ClaimPlan | null, who: "you" | "the worker"): string | null {
+  const waiting = plan?.waiting;
+  if (!waiting || waiting.streams === 0 || waiting.amount <= 0n) return null;
+  const streams = waiting.streams === 1 ? "1 more pay stream" : `${waiting.streams} more pay streams`;
+  return (
+    `Another ${formatAmount(waiting.amount)} tUSD, from ${streams}, comes with the next withdrawal. ` +
+    `One withdrawal takes pay from a limited number of streams at a time${who === "you" ? ", so withdraw again after this one" : ""}.`
+  );
+}
+
 /** Build, sign and submit a claim as the owner or as the lien's lender. */
 export function runClaim(
   flow: TxFlow,
@@ -85,6 +99,7 @@ export function WithdrawDialog({
   const amount = available(plan);
   const repay = plan?.repay ?? 0n;
   const mine = plan?.ownerShare ?? 0n;
+  const waiting = waitingNote(plan, "you");
   return (
     <Dialog
       open={open}
@@ -121,6 +136,7 @@ export function WithdrawDialog({
           </p>
         </>
       )}
+      {waiting && <p className="muted small">{waiting}</p>}
       <p className="muted small">
         The amount is worked out again from the chain&apos;s latest block when you confirm, so the final figure can
         differ slightly, usually a little lower. The network fee is shown in your wallet before you sign.
@@ -149,6 +165,7 @@ export function LenderClaim({
   const flow = useTxFlow(onDone);
   if (plan === null) return null;
   const amount = available(plan);
+  const waiting = waitingNote(plan, "the worker");
 
   return (
     <div className="stack-sm">
@@ -161,6 +178,7 @@ export function LenderClaim({
       <Line label="To the worker">
         <span className="num">{formatAmount(plan.ownerShare)} tUSD</span>
       </Line>
+      {waiting && <p className="muted small">{waiting}</p>}
       <button
         type="button"
         className="btn btn-ghost btn-block"

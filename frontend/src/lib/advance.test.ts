@@ -1,7 +1,7 @@
 import { maxPrincipal } from "adelanto-off-chain";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { FUNDING_WINDOW_MS, fundableLimit, type LimitMath, offerOutOfDate, spentInputError } from "./advance";
+import { FUNDING_WINDOW_MS, fundableLimit, type LimitMath, offerOutOfDate, resolverFrom, spentInputError } from "./advance";
 import { sendWithRetry } from "./api";
 import { type AccountView, chainTimeAt } from "./chain";
 import { txBusy, waitForTx } from "./hooks";
@@ -135,5 +135,30 @@ describe("sendWithRetry", () => {
     vi.stubGlobal("fetch", fetch);
     await expect(sendWithRetry(change, [0, 0])).rejects.toThrow(/This advance is requested/);
     expect(fetch).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("resolverFrom", () => {
+  const out = (txHash: string, outputIndex: number) => ({
+    input: { txHash, outputIndex },
+    output: { address: "addr_test1x", amount: [{ unit: "lovelace", quantity: "1" }] },
+  });
+
+  it("reads each reference, keeping only the output asked for", async () => {
+    // A provider may answer every output of the transaction.
+    const fetchUTxOs = vi.fn(async (txHash: string) => [out(txHash, 0), out(txHash, 1)]);
+    const resolve = resolverFrom({ fetchUTxOs });
+    expect(await resolve([{ txHash: "aa", outputIndex: 1 }])).toEqual([out("aa", 1)]);
+    expect(fetchUTxOs).toHaveBeenCalledWith("aa", 1);
+  });
+
+  it("leaves out what the chain does not have, and throws on a failed read", async () => {
+    expect(await resolverFrom({ fetchUTxOs: async () => [] })([{ txHash: "aa", outputIndex: 0 }])).toEqual([]);
+    const down = resolverFrom({
+      fetchUTxOs: async () => {
+        throw new Error("502");
+      },
+    });
+    await expect(down([{ txHash: "aa", outputIndex: 0 }])).rejects.toThrow(/502/);
   });
 });

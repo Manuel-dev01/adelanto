@@ -4,7 +4,7 @@ import type { BuiltTx } from "@meshsdk/core";
 import type { Params } from "adelanto-off-chain";
 import { type FormEvent, type ReactNode, useEffect, useRef, useState } from "react";
 
-import { FUNDING_WINDOW_MS, fundableLimit, offerOutOfDate, spentInputError } from "@/lib/advance";
+import { FUNDING_WINDOW_MS, fundableLimit, offerOutOfDate, resolverFrom, spentInputError } from "@/lib/advance";
 import {
   advanceAction,
   getAdvance,
@@ -30,7 +30,7 @@ import { Badge, Dialog, ErrorLine, Line, Mono, Notice, Segments, Skeleton, Steps
 // The worker's side of an advance: ask for an amount, wait for a lender to
 // build and sign the transaction, then check it and approve it. The terms
 // shown before approving are read from the transaction itself, not from the
-// server's record.
+// server's record, and what it spends is checked against the chain.
 
 /** What an offered transaction really does, read from its outputs. */
 type OfferTerms = {
@@ -39,7 +39,32 @@ type OfferTerms = {
   lenderAddress: string | null;
   stateKept: boolean;
   missing: string[];
+  /**
+   * Why the offer must not be signed, from what it spends (the off-chain
+   * package's checkOfferSpends), or null when it passes.
+   */
+  refused?: string | null;
 };
+
+/**
+ * Check what an offer spends, as the server did before storing it: nothing
+ * of the worker's own, no staking or minting action, and the account keeps its
+ * ada. Answers the reason to refuse it, or null.
+ */
+async function refusal(chain: Chain, built: BuiltTx, account: AccountRecord): Promise<string | null> {
+  try {
+    await chain.offchain.checkOfferSpends({
+      tx: built.tx,
+      partialTx: built.partialTx,
+      account: chain.adelanto.account(asParams(account.params)),
+      ownerKey: account.params.owner,
+      resolve: resolverFrom(chain.provider),
+    });
+    return null;
+  } catch (error) {
+    return error instanceof chain.offchain.OfferError ? error.message : `Could not check this offer: ${errorMessage(error)}`;
+  }
+}
 
 function readTerms(chain: Chain, built: BuiltTx, view: AccountView, params: Params): OfferTerms {
   const unit = chain.offchain.unitOf(params.streamPolicyId, params.streamAssetName);
@@ -106,7 +131,8 @@ export function AdvanceCard({
           const { offerTx } = await getAdvance(open.id);
           if (offerTx === null) throw new Error("The offer has no transaction");
           const built = await chain.adelanto.builder.restore(offerTx as never);
-          return { built, terms: readTerms(chain, built, view, params) };
+          const refused = await refusal(chain, built, account);
+          return { built, terms: { ...readTerms(chain, built, view, params), refused } };
         }
       : null,
     [open?.id, open?.status],
@@ -460,7 +486,8 @@ export function OfferReview({
     );
   }
   const t = offer.terms;
-  const ok = t.stateKept && t.principalToYou >= principal && t.debt !== null && t.missing.every((k) => k === owner);
+  const matches = t.stateKept && t.principalToYou >= principal && t.debt !== null && t.missing.every((k) => k === owner);
+  const ok = matches && !t.refused;
   return (
     <div className="stack-sm">
       <div className="receipt">
@@ -482,7 +509,13 @@ export function OfferReview({
           </span>
         </div>
       </details>
-      {!ok && (
+      {matches && t.refused && (
+        <Notice tone="bad">
+          {t.refused}
+          {/decline/i.test(t.refused) ? "" : " Do not sign it; decline it instead."}
+        </Notice>
+      )}
+      {!matches && (
         <Notice tone="bad">
           This transaction does not match your request: it pays you less than {formatAmount(principal)} tUSD, records no
           debt, or needs other signatures. Do not sign it; decline it instead.

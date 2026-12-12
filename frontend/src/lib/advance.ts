@@ -71,6 +71,27 @@ export function offerOutOfDate(
   return null;
 }
 
+/** A chain provider that reads the outputs of a transaction (Mesh's `IFetcher`). */
+type OutputFetcher = {
+  fetchUTxOs: (txHash: string, index?: number) => Promise<
+    { input: { txHash: string; outputIndex: number }; output: { address: string; amount: { unit: string; quantity: string }[] } }[]
+  >;
+};
+
+/**
+ * Reads the outputs an offer spends through the app's provider, for the
+ * off-chain package's `checkOfferSpends`: each reference on its own, keeping
+ * only the output asked for. A failed read throws.
+ */
+export function resolverFrom(provider: OutputFetcher) {
+  return async (refs: { txHash: string; outputIndex: number }[]) => {
+    const found = await Promise.all(refs.map((r) => provider.fetchUTxOs(r.txHash, r.outputIndex)));
+    return found
+      .flat()
+      .filter((u) => refs.some((r) => r.txHash === u.input.txHash && r.outputIndex === u.input.outputIndex));
+  };
+}
+
 /** Does a submit error say an input of the transaction is already spent? */
 export function spentInputError(message: string): boolean {
   return /badinputsutxo|already been spent|unknown (input|utxo)|inputs? (do not|does not|don't) exist/i.test(message);

@@ -1,8 +1,16 @@
-import { accountScripts, type AccountParams, OfferError, verifyOffer } from "adelanto-off-chain";
+import {
+  accountScripts,
+  type AccountParams,
+  OfferError,
+  type OutRef,
+  type ResolveOutputs,
+  type SpentOutput,
+  verifyOffer,
+} from "adelanto-off-chain";
 
 import type { AccountRecord, AdvanceRecord, OfferTx } from "../types";
 import { checkAmount, checkOfferTx, isAddress, isHex } from "../validate";
-import { publicConfig } from "./config";
+import { publicConfig, upstream } from "./config";
 import { paymentKeyHash, requireSigner } from "./signed";
 import { type Advance, LIMITS, newId, RequestError, type StoreData } from "./store";
 
@@ -148,13 +156,22 @@ export function applyAction(data: StoreData, id: string, body: unknown, now: num
 export const MAX_OFFER_JSON = 200_000;
 
 /**
- * Check an offer's transaction before it is stored, without the chain: it
- * must read back as a transaction signed by the key of `lenderAddress`, keep
- * this account's state with a lien for `debt` to that lender in tUSD, and pay
- * the worker the request's principal (see adelanto-off-chain's verifyOffer).
- * Anything else answers 400. Run before `applyAction`, which checks the rest.
+ * Check an offer's transaction before it is stored: it must read back as a
+ * transaction signed by the key of `lenderAddress`, keep this account's state
+ * with a lien for `debt` to that lender in tUSD, pay the worker the request's
+ * principal, and spend nothing but the state and the lender's own signed-for
+ * coins, with no certificate, withdrawal or mint (see adelanto-off-chain's
+ * verifyOffer and checkOfferSpends). The coins it spends are read from the
+ * chain with `resolve` (by default the configured provider). Anything else
+ * answers 400; a chain that can't be read, 503. Run before `applyAction`,
+ * which checks the rest.
  */
-export async function checkOffer(advance: AdvanceRecord, account: AccountRecord, body: unknown): Promise<void> {
+export async function checkOffer(
+  advance: AdvanceRecord,
+  account: AccountRecord,
+  body: unknown,
+  resolve: ResolveOutputs = resolveOnChain,
+): Promise<void> {
   const input = (typeof body === "object" && body !== null ? body : {}) as Record<string, unknown>;
   if (JSON.stringify(input.tx ?? null).length > MAX_OFFER_JSON) throw new RequestError("tx is too large");
   if (!isAddress(input.lenderAddress)) throw new RequestError("lenderAddress must be a bech32 address");
@@ -171,9 +188,72 @@ export async function checkOffer(advance: AdvanceRecord, account: AccountRecord,
       debt: debt.value,
       lenderAddress: input.lenderAddress,
       asset: { policyId: config.tusdUnit.slice(0, 56), assetName: config.tusdUnit.slice(56) },
+      resolve,
     });
   } catch (error) {
-    if (error instanceof OfferError) throw new RequestError(error.message);
+    if (error instanceof OfferError) throw new RequestError(error.message, error.unavailable ? 503 : 400);
     throw new RequestError("The offer is not a transaction this app can read");
   }
+}
+
+/** Most outputs an offer's check reads: an honest offer spends a handful. */
+const MAX_RESOLVED = 60;
+
+/**
+ * Read outputs (spent or not) from the configured provider, with its key:
+ * Koios `utxo_info`, or Blockfrost's outputs of each transaction. An output
+ * the provider does not know is left out; a failed read throws.
+ */
+export async function resolveOnChain(refs: OutRef[]): Promise<SpentOutput[]> {
+  if (refs.length > MAX_RESOLVED) throw new Error("Too many inputs to read");
+  const { baseUrl, headers } = upstream();
+  const call = async (path: string, init: RequestInit = {}) => {
+    const response = await fetch(`${baseUrl}/${path}`, {
+      ...init,
+      headers: { ...headers, accept: "application/json", ...(init.body ? { "content-type": "application/json" } : {}) },
+      cache: "no-store",
+      signal: AbortSignal.timeout(20_000),
+    });
+    if (response.status === 404) return null;
+    if (!response.ok) throw new Error(`The chain provider answered ${response.status}`);
+    return (await response.json()) as unknown;
+  };
+  const wanted = new Set(refs.map((r) => `${r.txHash}#${r.outputIndex}`));
+
+  if (publicConfig().provider === "blockfrost") {
+    const found: SpentOutput[] = [];
+    for (const txHash of new Set(refs.map((r) => r.txHash))) {
+      const body = (await call(`txs/${txHash}/utxos`)) as {
+        outputs?: { address: string; output_index: number; amount: { unit: string; quantity: string }[] }[];
+      } | null;
+      for (const o of body?.outputs ?? []) {
+        if (!wanted.has(`${txHash}#${o.output_index}`)) continue;
+        found.push({ input: { txHash, outputIndex: o.output_index }, output: { address: o.address, amount: o.amount } });
+      }
+    }
+    return found;
+  }
+
+  const rows = ((await call("utxo_info", {
+    method: "POST",
+    body: JSON.stringify({ _utxo_refs: [...wanted], _extended: true }),
+  })) ?? []) as {
+    tx_hash: string;
+    tx_index: number;
+    address: string;
+    value: string;
+    asset_list?: { policy_id: string; asset_name: string | null; quantity: string }[] | null;
+  }[];
+  return rows
+    .filter((r) => wanted.has(`${r.tx_hash}#${r.tx_index}`))
+    .map((r) => ({
+      input: { txHash: r.tx_hash, outputIndex: r.tx_index },
+      output: {
+        address: r.address,
+        amount: [
+          { unit: "lovelace", quantity: r.value },
+          ...(r.asset_list ?? []).map((a) => ({ unit: a.policy_id + (a.asset_name ?? ""), quantity: a.quantity })),
+        ],
+      },
+    }));
 }
