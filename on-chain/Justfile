@@ -14,6 +14,11 @@ build:
 test:
     @aiken check
 
+# The tests again, with 1,000 samples per property instead of 100 (as the
+# contracts-library runs its property tests nightly). Takes about 7 minutes.
+pbt:
+    @aiken check --max-success 1000
+
 clean:
     @rm -rf build/
     @rm -f plutus.json

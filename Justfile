@@ -7,6 +7,12 @@
 # such a mode. Run one directly, e.g. `just -f <dir>/Justfile dev`; list a
 # component's targets with `just -f <dir>/Justfile --list`. See README.md.
 
+# `just test` includes the end-to-end lifecycle on a local Yaci devnet, so a
+# green run must mean it ran: without yaci-devkit the devnet step fails and
+# says how to install it, instead of skipping. To run without a devnet on
+# purpose, clear the variable: `CARDANO_INIT_REQUIRE_DEVNET= just test`.
+export CARDANO_INIT_REQUIRE_DEVNET := env("CARDANO_INIT_REQUIRE_DEVNET", "1")
+
 default:
     @just --list
 
@@ -45,16 +51,58 @@ frontend:
 # --- Devnet (Yaci DevKit) ---
 test-integration:
     @echo '{{BOLD + CYAN}}▶ devnet · integration test · Yaci DevKit{{NORMAL}}'
+    @if [ -z "$CARDANO_INIT_REQUIRE_DEVNET" ]; then echo '{{BOLD + YELLOW}}! CARDANO_INIT_REQUIRE_DEVNET is empty: if yaci-devkit is missing, the devnet end-to-end test is SKIPPED, not run{{NORMAL}}'; fi
     @just -f devnet/Justfile test
+
+# --- Cross-component checks ---
+# The contracts-library is pinned in on-chain/aiken.toml (and aiken.lock) and
+# in the off-chain and frontend package.json files (and lockfiles). On-chain
+# reads the Settings validator that the off-chain package ships, so they must
+# all be the same release.
+# Check that every contracts-library pin names the same release.
+check-versions:
+    #!/usr/bin/env node
+    const { existsSync, readFileSync } = require("node:fs");
+    const read = (path) => readFileSync(path, "utf-8");
+    // `name = "input-output-hk/contracts-library-aiken"` then `version = "vX.Y.Z"`.
+    const aikenPin = (path) => {
+      const m = /name\s*=\s*"input-output-hk\/contracts-library-aiken"\s*\n\s*version\s*=\s*"v?([^"]+)"/.exec(read(path));
+      return m ? m[1] : "missing";
+    };
+    const pins = {
+      "on-chain/aiken.toml": aikenPin("on-chain/aiken.toml"),
+      "on-chain/aiken.lock": aikenPin("on-chain/aiken.lock"),
+    };
+    for (const dir of ["off-chain", "frontend"]) {
+      const pkg = JSON.parse(read(`${dir}/package.json`));
+      const declared = { ...pkg.devDependencies, ...pkg.dependencies }["@contracts-library/meshjs"];
+      if (declared !== undefined) pins[`${dir}/package.json`] = declared;
+      const lockPath = `${dir}/package-lock.json`;
+      if (existsSync(lockPath)) {
+        const lock = JSON.parse(read(lockPath));
+        const entry = (lock.packages ?? {})["node_modules/@contracts-library/meshjs"];
+        if (entry !== undefined) pins[lockPath] = entry.version;
+      }
+    }
+    if (pins["off-chain/package.json"] === undefined) pins["off-chain/package.json"] = "missing";
+    const versions = new Set(Object.values(pins));
+    if (versions.size !== 1 || versions.has("missing")) {
+      console.error("✗ The contracts-library pins differ (bump them together):");
+      for (const [file, version] of Object.entries(pins)) console.error(`    ${file}: ${version}`);
+      process.exit(1);
+    }
+    console.log(`✓ contracts-library ${[...versions][0]} in ${Object.keys(pins).join(", ")}`);
 
 # --- Aggregate tasks ---
 build: build-on-chain build-off-chain build-frontend
     @echo '{{BOLD + GREEN}}✓ Build complete{{NORMAL}}'
 
-# Build the blueprint first (consumers read ../blueprint/plutus.json), then run
-# each component's tests in role order. A fullstack `protocol` component is the
-# blueprint producer, so it builds and tests first.
-test: build-on-chain test-on-chain test-off-chain test-frontend test-integration
+# Check the library pins, build the blueprint (consumers read
+# ../blueprint/plutus.json), then run each component's tests in role order.
+# A fullstack `protocol` component is the blueprint producer, so it builds and
+# tests first.
+# Every check and test, the devnet end-to-end included.
+test: check-versions build-on-chain test-on-chain test-off-chain test-frontend test-integration
     @echo '{{BOLD + BLACK + BG_GREEN}}  ✓  All tests passed  {{NORMAL}}'
 
 clean:

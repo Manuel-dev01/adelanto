@@ -1,5 +1,11 @@
 //// Tests of `pay_account` with a lien: the routed `Claim` and `OpenAdvance`
 //// (`spec/adelanto.md` §8.6, §8.7 and §9 R9–R23).
+////
+//// The must-accept claims (C*) run every script the ledger would run on the
+//// same transaction: the library's vesting validator for each spent stream,
+//// the account's withdraw-0 and the state's `spend` (`run_claim`). They show
+//// the fixtures describe honest transactions, so each must-reject test (R*)
+//// built from them fails because of what it changes, and only that.
 
 use adelanto/fixtures.{
   ada, employer, from, lender, lender_address, lien, no_lien, other, own, owner,
@@ -8,12 +14,14 @@ use adelanto/fixtures.{
   stranger, stream, stream_input, stream_output, tagged, tusd, untagged,
   vesting_hash, wallet_input, with_lien,
 }
+use adelanto/rules
 use adelanto/types.{AccountState, Claim, Lien, OpenAdvance, Params, SpendAction}
 use aiken/collection/list
 use aiken/interval
 use cardano/address.{Script, VerificationKey, from_verification_key}
 use cardano/assets
-use cardano/transaction.{Output, Transaction, placeholder}
+use cardano/transaction.{Input, Output, Transaction, placeholder}
+use contracts_library/vesting/linear
 use contracts_library/vesting/types.{VestedAsset, VestingDatum} as vesting_types
 use pay_account
 
@@ -33,6 +41,38 @@ fn run_spend(
     state_ref,
     tx,
   )
+}
+
+fn run_withdraw(tx: Transaction) -> Bool {
+  pay_account.pay_account.withdraw(
+    owner,
+    seed,
+    settings_policy,
+    settings_token_name,
+    vesting_hash,
+    Void,
+    Script(own),
+    tx,
+  )
+}
+
+/// A `Claim` as the ledger runs it: the library's `validate_claim` for every
+/// stream of the account the transaction spends, the withdraw-0 that
+/// authorizes them, and the state's `spend`, all on the same transaction.
+fn run_claim(state: AccountState, tx: Transaction) -> Bool {
+  and {
+    list.all(
+      tx.inputs,
+      fn(input) {
+        when rules.stream_datum(input.output, vesting_hash, own) is {
+          Some(datum) -> linear.validate_claim(datum, input.output, tx)
+          None -> True
+        }
+      },
+    ),
+    run_withdraw(tx),
+    run_spend(state, Claim, tx),
+  }
 }
 
 fn paid_tusd(address, quantity: Int, id: ByteArray) -> Output {
@@ -70,27 +110,21 @@ fn routed_claim(
 // 1000 held, 400 vested at now = 400: the lender (owed 306) gets 306, the
 // lien clears, the owner keeps 94 through their change.
 test c10_c12_claim_repays_in_full_and_clears_the_lien() {
-  run_spend(
-    with_lien(306),
-    Claim,
-    routed_claim(306, 400, 1000, 306, no_lien(), owner),
-  )
+  run_claim(with_lien(306), routed_claim(306, 400, 1000, 306, no_lien(), owner))
 }
 
 // 200 claimed against a debt of 306: all 200 to the lender, 106 left.
 test c10_c12_claim_repays_in_part() {
-  run_spend(
+  run_claim(
     with_lien(306),
-    Claim,
     routed_claim(306, 200, 1000, 200, with_lien(106), owner),
   )
 }
 
 // Paying the lender more than required is the payer's choice.
 test c11_claim_may_overpay() {
-  run_spend(
+  run_claim(
     with_lien(306),
-    Claim,
     routed_claim(306, 200, 1000, 250, with_lien(106), owner),
   )
 }
@@ -98,9 +132,8 @@ test c11_claim_may_overpay() {
 // The lender triggers the claim: repaid first, the owner's share tagged.
 test c13_lender_triggers_claim_and_owner_is_paid() {
   let tx = routed_claim(306, 400, 1000, 306, no_lien(), lender)
-  run_spend(
+  run_claim(
     with_lien(306),
-    Claim,
     Transaction {
       ..tx,
       outputs: list.concat(tx.outputs, [paid_tusd(owner_address(), 94, own)]),
@@ -114,7 +147,7 @@ test c12_claim_with_nothing_vested_keeps_the_debt() {
     ..routed_claim(306, 0, 1000, 0, with_lien(306), owner),
     outputs: [state_output(with_lien(306)), stream_output(stream(1000), 1000)],
   }
-  run_spend(with_lien(306), Claim, tx)
+  run_claim(with_lien(306), tx)
 }
 
 test r9_claim_with_lien_signed_by_a_stranger() fail {
@@ -679,5 +712,116 @@ test c23_claim_may_lock_a_new_stream_when_the_lender_is_repaid() {
     validity_range: from(400),
     extra_signatories: [owner],
   }
-  run_spend(with_lien(306), Claim, tx)
+  run_claim(with_lien(306), tx)
+}
+
+// ------------------------------------------- payments through the stake half
+
+// Every payment the account requires is compared by full address, stake
+// credential included: an output to the right payment key with someone
+// else's stake credential pays nobody (the stake credential earns the
+// rewards and, for a script, can lock the funds).
+fn foreign_stake(a) {
+  address.with_delegation_key(a, stranger)
+}
+
+test r10_repayment_to_lender_key_with_foreign_stake() fail {
+  let tx = routed_claim(306, 400, 1000, 0, no_lien(), owner)
+  run_spend(
+    with_lien(306),
+    Claim,
+    Transaction {
+      ..tx,
+      outputs: [
+        state_output(no_lien()),
+        stream_output(stream(1000), 600),
+        paid_tusd(foreign_stake(lender_address()), 306, own),
+      ],
+    },
+  )
+}
+
+test r13_owner_share_to_owner_key_with_foreign_stake() fail {
+  let tx = routed_claim(306, 400, 1000, 306, no_lien(), lender)
+  run_spend(
+    with_lien(306),
+    Claim,
+    Transaction {
+      ..tx,
+      outputs: list.concat(
+        tx.outputs,
+        [paid_tusd(foreign_stake(owner_address()), 94, own)],
+      ),
+    },
+  )
+}
+
+test r20_principal_to_owner_key_with_foreign_stake() fail {
+  run_spend(
+    no_lien(),
+    advance(100),
+    Transaction {
+      ..advance_tx(100, 102),
+      outputs: [
+        state_output(lien_of(102)),
+        paid_tusd(foreign_stake(owner_address()), 100, own),
+      ],
+    },
+  )
+}
+
+// ------------------------------------------ reference script on the state
+
+/// The state UTxO, as an output carrying a reference script.
+fn with_reference_script(output: Output) -> Output {
+  Output { ..output, reference_script: Some(stranger) }
+}
+
+// C25: the state continuation may carry a reference script. `spend` checks
+// its address, tokens and datum, not its script, so a lender-triggered claim
+// can attach one; it has to fund the extra minimum ada itself, since the
+// state's ada cannot go down (C13). Nothing is taken from anyone.
+test c25_lender_claim_may_attach_a_reference_script_to_the_state() {
+  let tx = routed_claim(306, 400, 1000, 306, no_lien(), lender)
+  expect [state, ..rest] = tx.outputs
+  run_claim(
+    with_lien(306),
+    Transaction {
+      ..tx,
+      outputs: list.concat(
+        [
+          Output {
+            ..with_reference_script(state),
+            value: assets.merge(state.value, ada(20_000_000)),
+          },
+          ..rest
+        ],
+        [paid_tusd(owner_address(), 94, own)],
+      ),
+    },
+  )
+}
+
+// C25: the owner can drop that script, and take back its ada, on their next
+// claim: the cost to them is the reference script's fee on that one claim.
+test c25_owner_claim_drops_a_reference_script_from_the_state() {
+  let tx = routed_claim(306, 400, 1000, 306, no_lien(), owner)
+  let state_in = state_input(with_lien(306))
+  expect [_, ..inputs] = tx.inputs
+  run_claim(
+    with_lien(306),
+    Transaction {
+      ..tx,
+      inputs: [
+        Input {
+          ..state_in,
+          output: Output {
+            ..with_reference_script(state_in.output),
+            value: assets.merge(state_in.output.value, ada(20_000_000)),
+          },
+        },
+        ..inputs
+      ],
+    },
+  )
 }

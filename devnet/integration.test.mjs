@@ -19,7 +19,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-// This file lives at test/; the project root is one level up.
+// This file lives at devnet/; the project root is one level up.
 const projectRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const envPath = resolve(projectRoot, ".env");
 const blueprintPath = resolve(projectRoot, "blueprint", "plutus.json");

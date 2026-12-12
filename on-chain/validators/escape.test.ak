@@ -261,3 +261,55 @@ test padded_datum_does_not_decode() fail {
   expect datum: VestingDatum = padded_datum()
   datum.end_time == 1000
 }
+
+// ------------------------------------------ the locker's cancel (R29, C26)
+
+/// A stream to the account that the account itself locked (`locker` is
+/// `Script(own)`), recoverable from 2000. It counts as collateral: only a
+/// stream the owner's key locked is left out (`eligible_stream`).
+fn self_locked() -> VestingDatum {
+  VestingDatum { ..stream(1000), locker: Script(own) }
+}
+
+/// After its recovery time, the owner cancels the self-locked stream through
+/// the account's withdraw-0: everything in it leaves, with no continuation.
+/// The lender is paid `repaid`, and the next state carries `next`.
+fn cancel_tx(repaid: Int, next: AccountState) -> Transaction {
+  Transaction {
+    ..placeholder,
+    inputs: [state_input(with_lien(306)), stream_input(self_locked(), 1000, 0)],
+    outputs: [
+      state_output(next),
+      tagged(lender_address(), assets.merge(ada(1_500_000), tusd(repaid)), own),
+    ],
+    withdrawals: [Pair(Script(own), 0)],
+    validity_range: from(2001),
+    extra_signatories: [owner],
+  }
+}
+
+// The vesting validator accepts the cancel and the withdraw-0 authorizes it:
+// only `spend` decides whether the lender is repaid.
+test r29_only_the_state_rule_stops_a_cancel_that_repays_nothing() {
+  let tx = cancel_tx(0, with_lien(306))
+  and {
+    linear.validate_cancel(self_locked(), tx),
+    run_withdraw(tx),
+  }
+}
+
+// What a stream releases counts the same whichever vesting redeemer spent it:
+// the owner cannot recover their own collateral around the lien.
+test r29_owner_cancel_of_a_script_locked_stream_still_repays() fail {
+  run_spend(with_lien(306), Claim, cancel_tx(0, with_lien(306)))
+}
+
+// C26: the same cancel is fine when it repays like a claim.
+test c26_owner_cancel_under_a_lien_repays_like_a_claim() {
+  let tx = cancel_tx(306, AccountState { ..with_lien(306), lien: None })
+  and {
+    linear.validate_cancel(self_locked(), tx),
+    run_withdraw(tx),
+    run_spend(with_lien(306), Claim, tx),
+  }
+}

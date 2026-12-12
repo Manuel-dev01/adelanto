@@ -1,0 +1,74 @@
+# The end-to-end tests on a local Yaci DevKit devnet: the smoke test, the
+# Adelanto lifecycle, the employer treasury and the refused bypass
+# (`just test-integration`, with CARDANO_INIT_REQUIRE_DEVNET=1, so a green run
+# means the devnet came up and every test ran). Started by hand from the
+# Actions tab: a cold runner downloads about 2.6 GB of devnet components and
+# the run takes 20 minutes or more.
+name: Devnet end-to-end
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  devnet-e2e:
+    name: Devnet end-to-end (Yaci DevKit)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: aiken-lang/setup-aiken@1728a4be43be099752e22d8b841706caaa6fdd88 # v1
+        with:
+          version: v1.1.24
+
+      - uses: taiki-e/install-action@6b1983e84476c97f6b18dcdbcd440e2c7b9cb579 # v2.91.0
+        with:
+          tool: just
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: off-chain/package-lock.json
+
+      # The version the end-to-end tests were last run with.
+      - name: Install Yaci DevKit
+        run: npm install -g @bloxbean/yaci-devkit@0.12.0
+
+      - name: Cache Yaci DevKit components
+        id: yaci-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.yaci-cli
+          key: ${{ runner.os }}-yaci-devkit-0.12.0
+
+      # The first start downloads the node, Yaci Store and Ogmios, which takes
+      # far longer than the test's 150 s wait for a devnet. Start it once until
+      # its API answers, then stop the whole process group.
+      - name: Download the devnet components (cold cache only)
+        if: steps.yaci-cache.outputs.cache-hit != 'true'
+        timeout-minutes: 45
+        run: |
+          setsid yaci-devkit up --enable-yaci-store > yaci-download.log 2>&1 &
+          pid=$!
+          ready=""
+          for _ in $(seq 1 240); do
+            if curl -fsS -o /dev/null http://localhost:8080/api/v1/blocks/latest; then ready=1; break; fi
+            sleep 10
+          done
+          kill -TERM -- "-$pid" 2>/dev/null || true
+          sleep 15
+          kill -KILL -- "-$pid" 2>/dev/null || true
+          rm -f ~/.yaci-cli/yaci-cli.pid
+          if [ -z "$ready" ]; then tail -n 80 yaci-download.log; exit 1; fi
+
+      - name: Build the blueprint
+        run: just build-on-chain
+
+      - name: Devnet end-to-end tests
+        env:
+          CARDANO_INIT_REQUIRE_DEVNET: "1"
+        run: just test-integration

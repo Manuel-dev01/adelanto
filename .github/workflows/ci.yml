@@ -1,0 +1,73 @@
+# Build every component and run its offline tests on a clean Ubuntu machine.
+# The devnet end-to-end test is in devnet.yml (run by hand: it downloads Yaci
+# DevKit's components, about 2.6 GB, on a cold runner). Every step runs a
+# Justfile recipe, so a failure here reproduces locally with the same command.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    name: Build and unit tests (Aiken, off-chain, frontend)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: aiken-lang/setup-aiken@1728a4be43be099752e22d8b841706caaa6fdd88 # v1
+        with:
+          version: v1.1.24
+
+      - uses: taiki-e/install-action@6b1983e84476c97f6b18dcdbcd440e2c7b9cb579 # v2.91.0
+        with:
+          tool: just
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            off-chain/package-lock.json
+            frontend/package-lock.json
+
+      # Aiken fetches stdlib, fuzz and contracts-library-aiken from GitHub;
+      # keyed on the lockfile so a bump fetches again.
+      - name: Cache Aiken packages
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: on-chain/build/packages
+          key: ${{ runner.os }}-aiken-${{ hashFiles('on-chain/aiken.lock') }}
+
+      - name: Library pins match (on-chain and off-chain)
+        run: just check-versions
+
+      - name: Aiken formatting
+        working-directory: on-chain
+        run: aiken fmt --check
+
+      # On-chain first: it writes blueprint/plutus.json, which the off-chain
+      # package bundles and the frontend builds on.
+      - name: Build
+        run: just build
+
+      - name: On-chain tests
+        run: just test-on-chain
+
+      # Includes deployment.test.ts: the built pay_account and the library
+      # scripts must still have the hashes deployed on preprod.
+      - name: Off-chain tests
+        run: just test-off-chain
+
+      - name: Frontend tests
+        run: just test-frontend

@@ -1,4 +1,4 @@
-//// Property tests of the accounting rules (`spec/adelanto.md` §9, P1–P4).
+//// Property tests of the accounting rules (`spec/adelanto.md` §9, P1–P4, P9).
 
 use adelanto/fixtures.{stream, stream_name, stream_output, stream_policy}
 use adelanto/rules
@@ -83,4 +83,21 @@ test p4_debt_covers_principal_and_fee(
     ( debt - principal ) * 10000 >= principal * fee_bps,
     ( debt - principal - 1 ) * 10000 < principal * fee_bps,
   }
+}
+
+// P9: Settings are not range-checked on chain; the admin keeps them in range.
+// In range (0 <= max_advance_bps <= 10000, fee_bps >= 0), any debt within the
+// limit is at most the collateral and at least the principal.
+test p9_in_range_settings_keep_debt_within_collateral(
+  (principal, collateral, max_bps, fee_bps) via fuzz.tuple4(
+    fuzz.int_between(1, 1_000_000_000_000),
+    fuzz.int_between(0, 1_000_000_000_000),
+    fuzz.either(fuzz.constant(10_000), fuzz.int_between(0, 10_000)),
+    fuzz.either(fuzz.constant(0), fuzz.int_between(0, 100_000)),
+  ),
+) {
+  let debt = rules.advance_debt(principal, fee_bps)
+  let within = rules.within_limit(debt, max_bps, collateral)
+  fuzz.label_when(within, @"within-limit", @"over-limit")
+  !within || debt <= collateral && debt >= principal
 }

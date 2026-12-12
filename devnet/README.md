@@ -13,8 +13,8 @@ It is a development/testing tool, never deployed, which is why it fills the
 
 | Command | What it does |
 |---|---|
-| `just test` | **Self-contained.** Spins up a throwaway devnet, runs the integration test against it, then tears it down — one command, no `just dev` first. If `yaci-devkit` isn't installed, it skips and passes (so CI without it stays green). |
-| `just dev` | Start a **persistent** devnet (for iterating on transactions with the off-chain `create`/`redeem`) and write its connection details into `../.env`. Long-running — Ctrl-C to stop. |
+| `just test` | **Self-contained.** Spins up a throwaway devnet, runs the smoke test and the off-chain devnet tests against it, then tears it down — one command, no `just dev` first. If `yaci-devkit` isn't installed, it skips and passes, unless `CARDANO_INIT_REQUIRE_DEVNET` is set, in which case it fails. The root `just test` sets it. |
+| `just dev` | Start a **persistent** devnet (for trying transactions with the off-chain CLI: `settings-init`, `open-account`, `stream`, `claim`, `advance`, …) and write its connection details into `../.env`. Long-running — Ctrl-C to stop. |
 | `just clean` | Stop the devnet and clear the connection details from `../.env`. |
 | `just build` | No-op (a devnet has nothing to build). |
 
@@ -35,7 +35,8 @@ YACI_ADMIN_URL=http://localhost:10000
 
 Off-chain components read `INDEXER_URL` and, when it is set, talk to this local
 devnet (MeshJS uses its `YaciProvider`); when it is absent they fall back to a
-public provider such as Blockfrost. Nothing about the off-chain code is
+public provider: Koios by default (no key needed), or Blockfrost when
+`BLOCKFROST_PROJECT_ID` is set in `off-chain/.env.local` (`off-chain/src/node.ts`). Nothing about the off-chain code is
 Yaci-specific — it just reacts to the presence of `INDEXER_URL`. This is the
 interface contract's connection seam, owned by whichever component provisions a
 local endpoint.
@@ -67,5 +68,7 @@ or fund programmatically from off-chain via the admin API at `YACI_ADMIN_URL`
 
 `integration.test.mjs` is dependency-free (Node's built-in `fetch`). It checks
 that the devnet serves protocol parameters and that the on-chain blueprint (if
-built) loads. Grow it into real deploy/spend round-trips as your protocol takes
-shape — add a `package.json` and a richer test runner if you outgrow plain Node.
+built) loads. The real round-trips are the off-chain component's devnet tests
+(`off-chain/src/**/*.integration.test.ts`), which `just test` runs against the
+same devnet: the Adelanto lifecycle, the employer treasury, and a claim that
+bypasses `pay_account` being refused by the node.
