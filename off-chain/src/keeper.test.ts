@@ -8,7 +8,9 @@ import {
   parseKeeperArgs,
   runKeeper,
   type StreamView,
+  streamViews,
 } from "./keeper.js";
+import { MAX_CLAIM_STREAMS, type Stream, streamDatum } from "./adelanto/parts.js";
 
 // Offline: the keeper's decision and its flags are pure.
 
@@ -176,6 +178,23 @@ describe("decideClaim", () => {
     expect(d).toMatchObject({ action: "skip", warnings: [] });
   });
 
+  it("counts only the streams this claim spends, and says how many wait", () => {
+    const d = decideClaim(
+      input({
+        streams: [
+          stream({ id: "a…#0", claimable: 40n }),
+          stream({ id: "b…#0", claimable: 8n, later: true }),
+          stream({ id: "c…#0", claimable: 7n, later: true }),
+        ],
+      }),
+    );
+    expect(d).toMatchObject({ action: "claim", repay: 40n });
+    expect(d.reason).toMatch(/; 2 more streams wait for the next claim$/);
+    // What only a later claim could take does not make this one worth it.
+    const small = decideClaim(input({ streams: [stream({ claimable: 4n }), stream({ claimable: 90n, later: true })] }));
+    expect(small).toMatchObject({ action: "skip", repay: 4n });
+  });
+
   it("names the asset it is given", () => {
     const d = decideClaim(input({ label: "lovelace", streams: [stream({ claimable: 20n })] }));
     expect(d.reason).toMatch(/20 lovelace to the lender/);
@@ -265,5 +284,43 @@ describe("runKeeper", () => {
     });
     expect(passes).toBe(2);
     expect(lines).toContain("keeper pass failed: timeout of 30000ms exceeded");
+  });
+});
+
+describe("streamViews", () => {
+  it("marks the streams the claim leaves for later, the smallest releases", () => {
+    const unit = "07".repeat(28) + "74555344";
+    const lien = { lenderKey: ME, lenderAddress: "addr_lender", debt: 1_000n, policyId: "07".repeat(28), assetName: "74555344" };
+    const state = { ownerAddress: "addr_owner", lien };
+    const streams: Stream[] = Array.from({ length: MAX_CLAIM_STREAMS + 2 }, (_, i) => ({
+      utxo: {
+        input: { txHash: (i + 1).toString(16).padStart(64, "0"), outputIndex: 0 },
+        output: {
+          address: "addr_test1",
+          amount: [
+            { unit: "lovelace", quantity: "2000000" },
+            { unit, quantity: String(10 + i) },
+          ],
+        },
+      },
+      datum: streamDatum({
+        accountHash: "d4".repeat(28),
+        employerKey: OTHER,
+        policyId: "07".repeat(28),
+        assetName: "74555344",
+        total: BigInt(10 + i),
+        startTime: 0,
+        endTime: 1_000,
+        recoveryTime: 2_000,
+        networkId: 0,
+      }),
+    }));
+    const views = streamViews(lien, state, streams, 1_000);
+    // Each releases all it holds (10, 11, ...): the two smallest wait.
+    expect(views.filter((v) => v.later).map((v) => v.claimable)).toEqual([10n, 11n]);
+    const d = decideClaim(input({ lien, streams: views, options: { ...DEFAULT_KEEPER_OPTIONS, marginMs: 0 } }));
+    const spent = views.filter((v) => !v.later).reduce((sum, v) => sum + v.claimable, 0n);
+    expect(d).toMatchObject({ action: "claim", repay: spent });
+    expect(d.reason).toMatch(/2 more streams wait/);
   });
 });

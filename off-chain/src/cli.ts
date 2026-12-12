@@ -3,7 +3,7 @@ import { vestedQuantity, vestingScriptAddress } from "@contracts-library/meshjs"
 
 import { Adelanto, walletKeyHash } from "./adelanto/client.js";
 import type { Params } from "./adelanto/data.js";
-import { quantityOf, unitOf } from "./adelanto/parts.js";
+import { MAX_CLAIM_STREAMS, quantityOf, unitOf } from "./adelanto/parts.js";
 import { type AccountParams, hasPayAccount } from "./adelanto/scripts.js";
 import { AdelantoSettings, launchAdelantoSettings } from "./adelanto/settings.js";
 import { TEST_USD_NAME, testUsdPolicy } from "./adelanto/test-asset.js";
@@ -364,6 +364,11 @@ async function claim(name: string, role: "owner" | "lender") {
   if (plan.repay > 0n) console.log(`  to the lender: ${format(plan.repay, unit)}`);
   console.log(`  to the worker: ${format(plan.ownerShare, unit)}`);
   console.log(plan.next.lien ? `  debt left: ${plan.next.lien.debt}` : "  no lien");
+  if (plan.waiting.streams > 0) {
+    console.log(
+      `  ${format(plan.waiting.amount, unit)} more waits in ${plan.waiting.streams} stream(s): claim again to take it (one claim spends at most ${MAX_CLAIM_STREAMS} streams)`,
+    );
+  }
 }
 
 async function status() {
@@ -465,7 +470,7 @@ async function main(): Promise<void> {
     }
     default:
       throw new Error(
-        `Unknown command "${command}". Use: status | settings-init | mint-tusd | open-account | stream | claim | quote | advance | treasury-init | treasury-deposit | treasury-status | keeper`,
+        `Unknown command "${command}". Use: status | settings-init | mint-tusd | open-account | stream | claim | quote | advance | offer | treasury-init | treasury-deposit | treasury-status | keeper`,
       );
   }
 }

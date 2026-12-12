@@ -2,7 +2,16 @@ import type { MeshWallet, NetworkInput } from "@meshsdk/core";
 
 import { Adelanto, walletKeyHash } from "./adelanto/client.js";
 import type { AccountState, Lien } from "./adelanto/data.js";
-import { type ClaimPlan, countsAsStream, planClaim, quantityOf, type Stream, unitOf } from "./adelanto/parts.js";
+import {
+  type ClaimPlan,
+  countsAsStream,
+  MAX_CLAIM_STREAMS,
+  planClaim,
+  quantityOf,
+  selectClaimStreams,
+  type Stream,
+  unitOf,
+} from "./adelanto/parts.js";
 import type { AccountParams } from "./adelanto/scripts.js";
 import { type ChainEnv, DEPLOYMENT_FILE, type Deployment, type Provider, waitForTx } from "./node.js";
 import { settingsRefFor } from "./settings.js";
@@ -41,6 +50,11 @@ export type StreamView = {
   /** What a claim would release from it now. */
   claimable: bigint;
   recoveryTime: number;
+  /**
+   * Over the per-claim cap (`MAX_CLAIM_STREAMS`): a claim now leaves it for
+   * the next one, so its pay does not count towards this claim's repayment.
+   */
+  later?: boolean;
 };
 
 export type DecideInput = {
@@ -107,12 +121,17 @@ export function decideClaim(input: DecideInput): KeeperDecision {
         `stream ${s.id} passed its recovery time ${formatDuration(now - s.recoveryTime)} ago: ` +
         `the employer can take back its ${s.held} ${label} at any moment`,
     );
-  const claimable = backing.reduce((sum, s) => sum + (s.claimable > 0n ? s.claimable : 0n), 0n);
+  const claimable = backing
+    .filter((s) => !s.later)
+    .reduce((sum, s) => sum + (s.claimable > 0n ? s.claimable : 0n), 0n);
   const repay = claimable < lien.debt ? claimable : lien.debt;
   const owed = `debt ${lien.debt} ${label}`;
   if (repay === 0n) return skip(`nothing to claim yet (${owed})`, 0n, warnings);
 
-  const claim = (reason: string): KeeperDecision => ({ action: "claim", reason, repay, warnings });
+  const waiting = backing.filter((s) => s.later && s.claimable > 0n).length;
+  const more =
+    waiting === 0 ? "" : `; ${waiting} more stream${waiting === 1 ? " waits" : "s wait"} for the next claim`;
+  const claim = (reason: string): KeeperDecision => ({ action: "claim", reason: reason + more, repay, warnings });
   const pays = `${repay} ${label} to the lender (${owed})`;
   const urgent = backing
     .filter((s) => s.claimable > 0n)
@@ -170,17 +189,20 @@ export type KeeperPassInput = {
 /**
  * The streams of an account, in the lien's asset, for decideClaim. Only
  * streams that count (`countsAsStream`) are shown: the claim never spends the
- * others, so they neither back the lien nor warrant a warning.
+ * others, so they neither back the lien nor warrant a warning. Streams the
+ * claim's own selection (`selectClaimStreams`) leaves for later are marked.
  */
 export function streamViews(lien: Lien, state: AccountState, streams: Stream[], now: number): StreamView[] {
   const asset = { policyId: lien.policyId, assetName: lien.assetName };
   const unit = unitOf(lien.policyId, lien.assetName);
+  const later = new Set(selectClaimStreams(streams, asset, now).later);
   return streams.filter((s) => countsAsStream(s, asset, now)).map((s) => ({
     id: `${s.utxo.input.txHash.slice(0, 10)}…#${s.utxo.input.outputIndex}`,
     held: quantityOf(s.utxo, unit),
     // The claim's own arithmetic, one stream at a time.
     claimable: planClaim(state, [s], now, asset).claimed,
     recoveryTime: s.datum.recoveryTime,
+    later: later.has(s),
   }));
 }
 
@@ -235,6 +257,13 @@ export async function keeperPass(p: KeeperPassInput): Promise<KeeperReport[]> {
         `  claimed ${plan.claimed} ${label}: ${plan.repay} to the lender, ${plan.ownerShare} to the worker; ` +
           (plan.next.lien ? `debt left ${plan.next.lien.debt}` : "lien cleared"),
       );
+      if (plan.waiting.streams > 0) {
+        const n = plan.waiting.streams;
+        log(
+          `  ${plan.waiting.amount} ${label} more waits in ${n} stream${n === 1 ? "" : "s"} for the next claim ` +
+            `(one claim spends at most ${MAX_CLAIM_STREAMS} streams)`,
+        );
+      }
       log(`  tx: ${built.txHash}`);
     } catch (err) {
       report.error = err instanceof Error ? err.message : String(err);

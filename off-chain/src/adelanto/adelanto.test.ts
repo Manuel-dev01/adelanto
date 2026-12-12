@@ -17,10 +17,13 @@ import {
   claimAccountParts,
   collateralOf,
   countsAsStream,
+  MAX_CLAIM_STREAMS,
   maxPrincipal,
+  openAdvanceParts,
   planAdvance,
   planClaim,
   releasedValue,
+  selectClaimStreams,
   STREAM_MIN_LOVELACE,
   type Stream,
   streamDatum,
@@ -467,6 +470,103 @@ describe.runIf(hasPayAccount())("streams someone else locked (spec §7)", () => 
   it("does not let a negative release cancel a positive one", () => {
     // Even handed the under-funded stream directly, the plan never nets it off.
     expect(planClaim(lien(1_000n), [good, junk.underFunded, junk.short], NOW, asset).repay).toBe(500n);
+  });
+
+  describe("the per-claim stream cap", () => {
+    // A stranger's tiny, fully vested streams: each one counts and releases 1.
+    const tiny = () =>
+      stream(
+        datum({
+          locker: { kind: "key", hash: "99".repeat(28) },
+          vesting: [{ policyId: POLICY, assetName: NAME, total: 1n }],
+          startTime: T0,
+          endTime: T0 + 1,
+        }),
+        1n,
+      );
+    const spam = Array.from({ length: MAX_CLAIM_STREAMS + 3 }, tiny);
+    const smaller = stream(datum({ vesting: [{ policyId: POLICY, assetName: NAME, total: 100n }] }), 100n); // releases 50
+
+    it("spends the largest releases first, and leaves the rest for a later claim", () => {
+      const all = [...spam, smaller, good];
+      const { spend, later } = selectClaimStreams(all, asset, NOW);
+      expect(spend).toHaveLength(MAX_CLAIM_STREAMS);
+      expect(spend.slice(0, 2)).toEqual([good, smaller]);
+      expect(later).toHaveLength(all.length - MAX_CLAIM_STREAMS);
+      // The order given does not matter; ties break by out ref.
+      expect(selectClaimStreams([...all].reverse(), asset, NOW)).toEqual({ spend, later });
+      expect(spend.slice(2).map(ref)).toEqual(spam.slice(0, MAX_CLAIM_STREAMS - 2).map(ref));
+    });
+
+    it("plans what it spends, and says what waits", () => {
+      const all = [...spam, smaller, good];
+      const plan = planClaim({ ownerAddress: OWNER_ADDRESS, lien: null }, all, NOW, asset);
+      expect(plan.claimed).toBe(500n + 50n + BigInt(MAX_CLAIM_STREAMS - 2));
+      expect(plan.waiting).toEqual({ streams: 5, amount: 5n });
+      expect(planClaim(lien(520n), all, NOW, asset)).toMatchObject({ repay: 520n, ownerShare: plan.claimed - 520n });
+      // Nothing waits under the cap.
+      expect(planClaim(lien(520n), [good], NOW, asset).waiting).toEqual({ streams: 0, amount: 0n });
+    });
+
+    it.each(["owner", "lender"] as const)("builds the claim it plans (%s)", (role) => {
+      const all = [...spam, good];
+      const state = role === "owner" ? { ownerAddress: OWNER_ADDRESS, lien: null } : lien(300n);
+      const { parts, plan, streams } = claimAccountParts({
+        account,
+        stateUtxo,
+        state,
+        streams: all,
+        validFrom: NOW,
+        signer: { role, keyHash: role === "owner" ? OWNER : LENDER },
+        asset,
+      });
+      expect(streams).toEqual(selectClaimStreams(all, asset, NOW).spend);
+      const spent = spentBy(parts);
+      expect(spent.filter((r) => r !== `${stateUtxo.input.txHash}#0`).sort()).toEqual(streams.map(ref).sort());
+      expect(spent).toContain(ref(good));
+      expect(plan).toEqual(planClaim(state, all, NOW, asset));
+      expect(plan.waiting.streams).toBe(all.length - MAX_CLAIM_STREAMS);
+    });
+
+    it("takes a smaller cap when given one", () => {
+      const all = [...spam, good];
+      expect(selectClaimStreams(all, asset, NOW, 2).spend).toEqual([good, spam[0]]);
+      const { streams } = claimAccountParts({
+        account,
+        stateUtxo,
+        state: { ownerAddress: OWNER_ADDRESS, lien: null },
+        streams: all,
+        validFrom: NOW,
+        signer: { role: "owner", keyHash: OWNER },
+        asset,
+        maxStreams: 1,
+      });
+      expect(streams).toEqual([good]);
+    });
+  });
+
+  it("keeps the state's ada in an advance, raising it only when asked", () => {
+    const advance = (stateLovelace?: bigint) => {
+      const { parts } = openAdvanceParts({
+        account,
+        stateUtxo,
+        state: { ownerAddress: OWNER_ADDRESS, lien: null },
+        streams: [good],
+        settingsUtxo: stateUtxo,
+        params,
+        ownerKey: OWNER,
+        lender: { keyHash: LENDER, address: LENDER_ADDRESS },
+        principal: 10n,
+        validFrom: NOW,
+        stateLovelace,
+      });
+      type AnyPart = { kind?: string; label?: string; output?: { amount: { coin?: string } } };
+      const state = ([parts].flat(9) as AnyPart[]).find((p) => p.kind === "output" && p.label === "state");
+      return BigInt(state!.output!.amount.coin!);
+    };
+    expect(advance()).toBe(2_000_000n);
+    expect(advance(2_300_000n)).toBe(2_300_000n);
+    expect(advance(1_000_000n)).toBe(2_000_000n);
   });
 
   it("leaves a stream that has not started alone", () => {

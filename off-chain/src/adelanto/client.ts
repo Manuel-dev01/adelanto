@@ -4,6 +4,7 @@ import {
   deserializeAddress,
   networkConfig,
   type NetworkInput,
+  TxBuildError,
   TxBuilder,
   type TxWallet,
   type UTxO,
@@ -196,16 +197,19 @@ export class Adelanto {
   }
 
   /**
-   * Claim everything vested from the account's streams. `role` is who signs
-   * and pays: the owner, or the lender while there is a lien. A lender's
-   * claim pays only from UTxOs at the lien's lender key (pay_account accepts
-   * no other input from the lender).
+   * Claim what has vested from the account's streams: from at most
+   * `MAX_CLAIM_STREAMS` of them (`options.maxStreams`), the largest release
+   * first; `plan.waiting` says what is left for the next claim. `role` is
+   * who signs and pays: the owner, or the lender while there is a lien. A
+   * lender's claim pays only from UTxOs at the lien's lender key (pay_account
+   * accepts no other input from the lender).
    */
   async claim(
     wallet: TxWallet,
     params: AccountParams,
     asset: Pick<Params, "streamPolicyId" | "streamAssetName">,
     role: "owner" | "lender" = "owner",
+    options: { maxStreams?: number } = {},
   ): Promise<{ built: BuiltTx; plan: ClaimPlan }> {
     const account = this.account(params);
     const [{ utxo, state }, validFrom, { keyHash }] = await Promise.all([
@@ -234,6 +238,7 @@ export class Adelanto {
       validFrom,
       signer: { role, keyHash },
       asset: streamAsset,
+      maxStreams: options.maxStreams,
     });
     if (spent.length === 0) throw new Error("Nothing has vested to withdraw yet");
     if (role === "owner") return { built: await this.builder.build(parts, { payer: wallet }), plan };
@@ -309,7 +314,7 @@ export class Adelanto {
       this.now(),
       walletKeyHash(lender),
     ]);
-    const { parts, plan } = openAdvanceParts({
+    const input = {
       account,
       stateUtxo: utxo,
       state,
@@ -320,9 +325,17 @@ export class Adelanto {
       lender: lenderKey,
       principal,
       validFrom: now,
-    });
-    const built = await this.builder.build(parts, { payer: lender });
-    return { built, plan };
+    };
+    const { parts, plan } = openAdvanceParts(input);
+    try {
+      return { built: await this.builder.build(parts, { payer: lender }), plan };
+    } catch (error) {
+      // The state keeps its ada, unless the lien's larger datum needs more:
+      // then it gets the ledger minimum, paid by the lender.
+      if (!TxBuildError.is(error, "OUTPUT_BELOW_MIN_COIN") || error.label !== "state") throw error;
+      const again = openAdvanceParts({ ...input, stateLovelace: error.details.minCoin });
+      return { built: await this.builder.build(again.parts, { payer: lender }), plan: again.plan };
+    }
   }
 
   /**

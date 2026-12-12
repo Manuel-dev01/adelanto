@@ -150,7 +150,27 @@ export type ClaimPlan = {
   ownerShare: bigint;
   /** The state after the claim. */
   next: AccountState;
+  /**
+   * Claimable streams this claim leaves for a later one (over
+   * `MAX_CLAIM_STREAMS`), and what they would release now. A later claim
+   * takes them.
+   */
+  waiting: { streams: number; amount: bigint };
 };
+
+/**
+ * The most streams one claim spends. Each spent stream runs the vesting
+ * validator once and grows pay_account's per-stream checks, so a claim of
+ * every stream at once can go over a transaction's execution budget; anyone
+ * can add streams to an account, so without a cap a few tiny ones would block
+ * withdrawals and the keeper. Measured on a devnet with the real scripts (see
+ * adelanto.integration.test.ts), with small single-asset streams of distinct
+ * datums: a lender-triggered claim, the costlier kind, fits 16 under the
+ * devnet's 16.5M memory units (about 17 under preprod's 17.5M), an owner claim
+ * 23 or more. At 8, a lender claim uses about 7M memory and 3.4G steps, under
+ * half the budget, which leaves room for heavier streams.
+ */
+export const MAX_CLAIM_STREAMS = 8;
 
 /** Quantity of `(policyId, assetName)` that must stay in a stream at `now`. */
 function remainderOf(datum: VestingDatum, policyId: string, assetName: string, now: number): bigint {
@@ -218,35 +238,60 @@ export function streamRelease(stream: Stream, asset: StreamAsset, now: number): 
 }
 
 /**
- * The streams a claim at `now` spends: those that count (`countsAsStream`) and
- * release some of `asset`. A stream that releases nothing yet (not started) is
- * left alone. `planClaim` and `claimAccountParts` both select with this, so
- * the plan shown and the transaction built always agree.
+ * Every stream a claim at `now` could spend, in the order claims take them:
+ * those that count (`countsAsStream`) and release some of `asset`, the largest
+ * release first, ties by out ref. A stream that releases nothing yet (not
+ * started) is left alone.
  */
 export function claimableStreams(streams: Stream[], asset: StreamAsset, now: number): Stream[] {
-  return streams.filter((s) => countsAsStream(s, asset, now) && streamRelease(s, asset, now) > 0n);
+  const ref = (s: Stream) => `${s.utxo.input.txHash}#${String(s.utxo.input.outputIndex).padStart(10, "0")}`;
+  return streams
+    .filter((s) => countsAsStream(s, asset, now))
+    .map((s) => ({ s, release: streamRelease(s, asset, now), ref: ref(s) }))
+    .filter((e) => e.release > 0n)
+    .sort((a, b) => (a.release !== b.release ? (a.release > b.release ? -1 : 1) : a.ref < b.ref ? -1 : a.ref > b.ref ? 1 : 0))
+    .map((e) => e.s);
+}
+
+/**
+ * The streams one claim at `now` spends: the first `max` of
+ * `claimableStreams`, and those left for a later claim. `planClaim`,
+ * `claimAccountParts` and the keeper all select with this, so the plan shown
+ * and the transaction built always agree.
+ */
+export function selectClaimStreams(
+  streams: Stream[],
+  asset: StreamAsset,
+  now: number,
+  max: number = MAX_CLAIM_STREAMS,
+): { spend: Stream[]; later: Stream[] } {
+  const all = claimableStreams(streams, asset, now);
+  const n = Math.max(1, Math.floor(max));
+  return { spend: all.slice(0, n), later: all.slice(n) };
 }
 
 /**
  * The claim's split, computed exactly as pay_account will: claimed is what
- * leaves the claimable streams (held minus the library's required remainder
- * at `now`, per stream, never below 0), repay is `min(claimed, debt)`, and the
- * lien clears when the debt reaches 0. Streams that do not count are ignored.
+ * leaves the streams the claim spends (`selectClaimStreams`: held minus the
+ * library's required remainder at `now`, per stream, never below 0), repay is
+ * `min(claimed, debt)`, and the lien clears when the debt reaches 0. Streams
+ * that do not count are ignored; claimable ones over the cap are `waiting`.
  */
 export function planClaim(
   state: AccountState,
   streams: Stream[],
   now: number,
   asset: StreamAsset,
+  maxStreams: number = MAX_CLAIM_STREAMS,
 ): ClaimPlan {
   const lienAsset: StreamAsset = state.lien ?? asset;
-  const claimed = claimableStreams(streams, lienAsset, now).reduce(
-    (sum, s) => sum + streamRelease(s, lienAsset, now),
-    0n,
-  );
+  const { spend, later } = selectClaimStreams(streams, lienAsset, now, maxStreams);
+  const releaseOf = (list: Stream[]) => list.reduce((sum, s) => sum + streamRelease(s, lienAsset, now), 0n);
+  const claimed = releaseOf(spend);
+  const waiting = { streams: later.length, amount: releaseOf(later) };
   const released = claimed;
   if (state.lien === null) {
-    return { claimed, repay: 0n, ownerShare: released, next: state };
+    return { claimed, repay: 0n, ownerShare: released, next: state, waiting };
   }
   const repay = released < state.lien.debt ? released : state.lien.debt;
   const left = state.lien.debt - repay;
@@ -255,6 +300,7 @@ export function planClaim(
     repay,
     ownerShare: released - repay,
     next: { ...state, lien: left === 0n ? null : { ...state.lien, debt: left } },
+    waiting,
   };
 }
 
@@ -262,8 +308,10 @@ export type ClaimInput = {
   account: AccountScripts;
   stateUtxo: UTxO;
   state: AccountState;
-  /** The account's streams; only `claimableStreams` of them are spent. */
+  /** The account's streams; only `selectClaimStreams` of them are spent. */
   streams: Stream[];
+  /** At most this many streams are spent (default `MAX_CLAIM_STREAMS`). */
+  maxStreams?: number;
   /** The validity range's lower bound: the on-chain "now". Use a slot start. */
   validFrom: number;
   /** Who signs: the owner, or (with a lien) the lender. */
@@ -278,8 +326,10 @@ export type ClaimInput = {
  * added once for all of them; the state UTxO is spent alongside, and when
  * there is a lien the lender's repayment (and, if the lender signs, the
  * owner's share) go out in outputs tagged with the account id. What is left
- * goes to the payer's change. Only the claimable streams are spent: a stream
- * someone else locked that does not count is never touched.
+ * goes to the payer's change. Only claimable streams are spent, at most
+ * `maxStreams` of them, the largest release first: a stream someone else
+ * locked that does not count is never touched, and what is over the cap waits
+ * for the next claim (`plan.waiting`).
  */
 export function claimAccountParts(p: ClaimInput): {
   parts: PartEntry[];
@@ -287,10 +337,10 @@ export function claimAccountParts(p: ClaimInput): {
   /** The streams spent. */
   streams: Stream[];
 } {
-  const plan = planClaim(p.state, p.streams, p.validFrom, p.asset);
+  const plan = planClaim(p.state, p.streams, p.validFrom, p.asset, p.maxStreams);
   const lien = p.state.lien;
   const tag = { type: "inline" as const, data: accountTag(p.account.hash) };
-  const streams = claimableStreams(p.streams, lien ?? p.asset, p.validFrom);
+  const streams = selectClaimStreams(p.streams, lien ?? p.asset, p.validFrom, p.maxStreams).spend;
 
   if (p.signer.role === "lender" && lien === null) {
     throw new Error("Only the owner can claim from an account without a lien");
@@ -502,6 +552,13 @@ export type AdvanceInput = {
   principal: bigint;
   /** The validity range's lower bound: the on-chain "now". Use a slot start. */
   validFrom: number;
+  /**
+   * The state continuation's ada: by default exactly the state input's, so an
+   * advance never takes ada out of the account (the worker's check refuses an
+   * offer that does). Give more only when the lien's datum needs a higher
+   * ledger minimum; the lender pays the difference.
+   */
+  stateLovelace?: bigint;
 };
 
 /** The terms of an advance (spec §4.4) without building anything. */
@@ -545,6 +602,8 @@ export function openAdvanceParts(p: AdvanceInput): { parts: PartEntry[]; plan: A
     );
   }
   const unit = unitOf(p.params.streamPolicyId, p.params.streamAssetName);
+  const held = quantityOf(p.stateUtxo, "lovelace");
+  const stateLovelace = p.stateLovelace !== undefined && p.stateLovelace > held ? p.stateLovelace : held;
   const parts: PartEntry[] = [
     spend.plutus({
       utxo: p.stateUtxo,
@@ -556,12 +615,20 @@ export function openAdvanceParts(p: AdvanceInput): { parts: PartEntry[]; plan: A
     }),
     output({
       address: p.stateUtxo.output.address,
-      value: { [p.account.nftUnit]: 1n },
+      value: { lovelace: stateLovelace, [p.account.nftUnit]: 1n },
       datum: { type: "inline", data: accountStateToData(plan.next) },
       label: "state",
     }),
     referenceInput({ utxo: p.settingsUtxo, label: "settings" }),
-    p.streams.map((s) => referenceInput({ utxo: s.utxo, label: "stream" })),
+    // Only streams that add collateral: one worth nothing (fully vested, say,
+    // or a stranger's) would only cost execution units.
+    p.streams
+      .filter(
+        (s) =>
+          eligibleStream(s.datum, p.ownerKey) &&
+          streamRemaining(s, p.params.streamPolicyId, p.params.streamAssetName, p.validFrom) > 0n,
+      )
+      .map((s) => referenceInput({ utxo: s.utxo, label: "stream" })),
     output({
       address: p.state.ownerAddress,
       value: { [unit]: p.principal },
