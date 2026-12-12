@@ -190,6 +190,7 @@ async function offer(id: string, appUrl: string) {
     const response = await fetch(new URL(path, appUrl), {
       ...init,
       headers: { "content-type": "application/json" },
+      signal: AbortSignal.timeout(30_000),
     });
     if (!response.ok) throw new Error(`${path}: ${response.status} ${await response.text()}`);
     return (await response.json()) as T;

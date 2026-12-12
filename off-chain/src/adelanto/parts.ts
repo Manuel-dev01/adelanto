@@ -161,24 +161,90 @@ function remainderOf(datum: VestingDatum, policyId: string, assetName: string, n
   );
 }
 
+/** The asset a stream must carry to count: the lien's, else the Settings stream asset. */
+export type StreamAsset = { policyId: string; assetName: string };
+
+/** What a UTxO holds by unit, or null when an amount is not a whole quantity. */
+function heldValue(utxo: UTxO): Map<string, bigint> | null {
+  const held = new Map<string, bigint>();
+  for (const { unit, quantity } of utxo.output.amount) {
+    if (typeof unit !== "string" || typeof quantity !== "string" || !/^\d+$/.test(quantity)) return null;
+    held.set(unit, (held.get(unit) ?? 0n) + BigInt(quantity));
+  }
+  return held;
+}
+
+/**
+ * Does a vesting UTxO naming the account count as one of its streams at `now`?
+ * Anyone can lock anything naming an account (spec §7), so only a stream a
+ * claim can safely spend counts, for the claim, the figures shown and the
+ * keeper alike:
+ *
+ *   - its schedule is real (start < end) and its bundle well formed, as the
+ *     vesting validator requires on a claim (a malformed one fails the claim);
+ *   - its bundle lists `asset` and the UTxO holds some of it;
+ *   - every quantity is whole, and the UTxO holds at least the library's
+ *     required remainder of every listed asset at `now`. An under-funded
+ *     stream would make the claim top its continuation up from the claimer's
+ *     own funds (on chain such a stream releases nothing).
+ *
+ * Datum shape is `decodeVestingDatum`'s, which is strict. Being under-funded
+ * only eases with time, so a stream that counts at `now` counts later too.
+ */
+export function countsAsStream(stream: Stream, asset: StreamAsset, now: number): boolean {
+  const { datum, utxo } = stream;
+  if (!(datum.startTime < datum.endTime)) return false;
+  try {
+    assertValidBundle(datum.vesting);
+  } catch {
+    return false;
+  }
+  if (!datum.vesting.some((a) => a.policyId === asset.policyId && a.assetName === asset.assetName)) {
+    return false;
+  }
+  const held = heldValue(utxo);
+  if (held === null || (held.get(unitOf(asset.policyId, asset.assetName)) ?? 0n) <= 0n) return false;
+  return requiredRemainder(datum, now).every(
+    (r) => (held.get(unitOf(r.policyId, r.assetName)) ?? 0n) >= r.total,
+  );
+}
+
+/** What a claim at `now` releases of `asset` from one stream, never below 0. */
+export function streamRelease(stream: Stream, asset: StreamAsset, now: number): bigint {
+  const { policyId, assetName } = asset;
+  const q =
+    quantityOf(stream.utxo, unitOf(policyId, assetName)) - remainderOf(stream.datum, policyId, assetName, now);
+  return q > 0n ? q : 0n;
+}
+
+/**
+ * The streams a claim at `now` spends: those that count (`countsAsStream`) and
+ * release some of `asset`. A stream that releases nothing yet (not started) is
+ * left alone. `planClaim` and `claimAccountParts` both select with this, so
+ * the plan shown and the transaction built always agree.
+ */
+export function claimableStreams(streams: Stream[], asset: StreamAsset, now: number): Stream[] {
+  return streams.filter((s) => countsAsStream(s, asset, now) && streamRelease(s, asset, now) > 0n);
+}
+
 /**
  * The claim's split, computed exactly as pay_account will: claimed is what
- * leaves the streams (held minus the library's required remainder at `now`),
- * repay is `min(claimed, debt)`, and the lien clears when the debt reaches 0.
+ * leaves the claimable streams (held minus the library's required remainder
+ * at `now`, per stream, never below 0), repay is `min(claimed, debt)`, and the
+ * lien clears when the debt reaches 0. Streams that do not count are ignored.
  */
 export function planClaim(
   state: AccountState,
   streams: Stream[],
   now: number,
-  asset: { policyId: string; assetName: string },
+  asset: StreamAsset,
 ): ClaimPlan {
-  const { policyId, assetName } = state.lien ?? asset;
-  const unit = unitOf(policyId, assetName);
-  const claimed = streams.reduce(
-    (sum, s) => sum + quantityOf(s.utxo, unit) - remainderOf(s.datum, policyId, assetName, now),
+  const lienAsset: StreamAsset = state.lien ?? asset;
+  const claimed = claimableStreams(streams, lienAsset, now).reduce(
+    (sum, s) => sum + streamRelease(s, lienAsset, now),
     0n,
   );
-  const released = claimed > 0n ? claimed : 0n;
+  const released = claimed;
   if (state.lien === null) {
     return { claimed, repay: 0n, ownerShare: released, next: state };
   }
@@ -196,13 +262,14 @@ export type ClaimInput = {
   account: AccountScripts;
   stateUtxo: UTxO;
   state: AccountState;
+  /** The account's streams; only `claimableStreams` of them are spent. */
   streams: Stream[];
   /** The validity range's lower bound: the on-chain "now". Use a slot start. */
   validFrom: number;
   /** Who signs: the owner, or (with a lien) the lender. */
   signer: { role: "owner" | "lender"; keyHash: string };
   /** The stream asset, used when there is no lien. */
-  asset: { policyId: string; assetName: string };
+  asset: StreamAsset;
 };
 
 /**
@@ -211,12 +278,19 @@ export type ClaimInput = {
  * added once for all of them; the state UTxO is spent alongside, and when
  * there is a lien the lender's repayment (and, if the lender signs, the
  * owner's share) go out in outputs tagged with the account id. What is left
- * goes to the payer's change.
+ * goes to the payer's change. Only the claimable streams are spent: a stream
+ * someone else locked that does not count is never touched.
  */
-export function claimAccountParts(p: ClaimInput): { parts: PartEntry[]; plan: ClaimPlan } {
+export function claimAccountParts(p: ClaimInput): {
+  parts: PartEntry[];
+  plan: ClaimPlan;
+  /** The streams spent. */
+  streams: Stream[];
+} {
   const plan = planClaim(p.state, p.streams, p.validFrom, p.asset);
   const lien = p.state.lien;
   const tag = { type: "inline" as const, data: accountTag(p.account.hash) };
+  const streams = claimableStreams(p.streams, lien ?? p.asset, p.validFrom);
 
   if (p.signer.role === "lender" && lien === null) {
     throw new Error("Only the owner can claim from an account without a lien");
@@ -224,7 +298,7 @@ export function claimAccountParts(p: ClaimInput): { parts: PartEntry[]; plan: Cl
 
   // The library builder adds a validity part per stream; this transaction
   // carries one, and the withdraw-0 is added once below (`manual: true`).
-  const streamParts = p.streams.map((s) =>
+  const streamParts = streams.map((s) =>
     flatten(
       vestingClaimParts({
         vestingUtxo: s.utxo,
@@ -238,7 +312,7 @@ export function claimAccountParts(p: ClaimInput): { parts: PartEntry[]; plan: Cl
 
   // What a lender-triggered claim owes the owner: every asset released (the
   // stream ada above each continuation's floor included), less the repayment.
-  const owed = releasedValue(p.streams, streamParts.flat());
+  const owed = releasedValue(streams, streamParts.flat());
   if (lien !== null) {
     const unit = unitOf(lien.policyId, lien.assetName);
     owed[unit] = (owed[unit] ?? 0n) - plan.repay;
@@ -299,7 +373,7 @@ export function claimAccountParts(p: ClaimInput): { parts: PartEntry[]; plan: Cl
       }),
     guard.pubKey({ keyHash: p.signer.keyHash }),
   ];
-  return { parts, plan };
+  return { parts, plan, streams };
 }
 
 const ONE_ADA = 1_000_000n;

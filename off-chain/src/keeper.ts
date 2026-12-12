@@ -2,7 +2,7 @@ import type { MeshWallet, NetworkInput } from "@meshsdk/core";
 
 import { Adelanto, walletKeyHash } from "./adelanto/client.js";
 import type { AccountState, Lien } from "./adelanto/data.js";
-import { type ClaimPlan, planClaim, quantityOf, type Stream, unitOf } from "./adelanto/parts.js";
+import { type ClaimPlan, countsAsStream, planClaim, quantityOf, type Stream, unitOf } from "./adelanto/parts.js";
 import type { AccountParams } from "./adelanto/scripts.js";
 import { type ChainEnv, DEPLOYMENT_FILE, type Deployment, type Provider, waitForTx } from "./node.js";
 import { settingsRefFor } from "./settings.js";
@@ -167,11 +167,15 @@ export type KeeperPassInput = {
   signal?: AbortSignal;
 };
 
-/** The streams of an account, in the lien's asset, for decideClaim. */
-function streamViews(lien: Lien, state: AccountState, streams: Stream[], now: number): StreamView[] {
+/**
+ * The streams of an account, in the lien's asset, for decideClaim. Only
+ * streams that count (`countsAsStream`) are shown: the claim never spends the
+ * others, so they neither back the lien nor warrant a warning.
+ */
+export function streamViews(lien: Lien, state: AccountState, streams: Stream[], now: number): StreamView[] {
   const asset = { policyId: lien.policyId, assetName: lien.assetName };
   const unit = unitOf(lien.policyId, lien.assetName);
-  return streams.map((s) => ({
+  return streams.filter((s) => countsAsStream(s, asset, now)).map((s) => ({
     id: `${s.utxo.input.txHash.slice(0, 10)}…#${s.utxo.input.outputIndex}`,
     held: quantityOf(s.utxo, unit),
     // The claim's own arithmetic, one stream at a time.
@@ -199,7 +203,12 @@ export async function keeperPass(p: KeeperPassInput): Promise<KeeperReport[]> {
       const { state } = await p.adelanto.fetchState(params);
       const lien = state.lien;
       const mine = lien !== null && lien.lenderKey === lenderKey;
-      const streams = mine ? await p.adelanto.fetchStreams(p.adelanto.account(params).hash) : [];
+      const streams = mine
+        ? await p.adelanto.fetchStreams(p.adelanto.account(params).hash, {
+            asset: { policyId: lien.policyId, assetName: lien.assetName },
+            now,
+          })
+        : [];
       const label = lien !== null && unitOf(lien.policyId, lien.assetName) === "lovelace" ? "lovelace" : "tUSD";
       const decision = decideClaim({
         now,

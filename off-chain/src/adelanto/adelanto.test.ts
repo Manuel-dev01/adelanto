@@ -1,5 +1,5 @@
 import { pubKeyAddress, serializeAddressObj, serializeData, type UTxO } from "@meshsdk/core";
-import { claimParts, vestingDatumToData } from "@contracts-library/meshjs";
+import { claimParts, vestingDatumToData, vestingScriptAddress, type VestingDatum } from "@contracts-library/meshjs";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -13,7 +13,10 @@ import {
 } from "./index.js";
 import {
   advanceDebt,
+  claimableStreams,
+  claimAccountParts,
   collateralOf,
+  countsAsStream,
   maxPrincipal,
   planAdvance,
   planClaim,
@@ -97,6 +100,32 @@ describe("Adelanto data", () => {
     });
     expect(decodeVestingDatum(serializeData(vestingDatumToData(datum), "Mesh"))).toEqual(datum);
     expect(decodeVestingDatum(serializeData(42, "Mesh"))).toBeNull();
+  });
+
+  it("refuses vesting datums the validator would not read, or a number cannot hold", () => {
+    const fields = (over: Record<number, unknown> = {}, extra: unknown[] = []) => {
+      const base: unknown[] = [
+        { alternative: 1, fields: ["d4".repeat(28)] },
+        { alternative: 0, fields: [OWNER] },
+        [{ alternative: 0, fields: [POLICY, NAME, 1_000] }],
+        1_000,
+        2_000,
+        3_000,
+      ];
+      for (const [i, v] of Object.entries(over)) base[Number(i)] = v;
+      return serializeData({ alternative: 0, fields: [...base, ...extra] } as never, "Mesh");
+    };
+    expect(decodeVestingDatum(fields())).not.toBeNull();
+    expect(decodeVestingDatum(fields({}, [7]))).toBeNull(); // a seventh field
+    expect(decodeVestingDatum(fields({ 0: { alternative: 2, fields: ["d4".repeat(28)] } }))).toBeNull();
+    expect(decodeVestingDatum(fields({ 1: { alternative: 0, fields: ["ab"] } }))).toBeNull(); // not 28 bytes
+    expect(decodeVestingDatum(fields({ 2: 5 }))).toBeNull(); // not a list
+    expect(decodeVestingDatum(fields({ 2: [{ alternative: 0, fields: [POLICY, NAME] }] }))).toBeNull();
+    expect(decodeVestingDatum(fields({ 3: 2n ** 60n }))).toBeNull(); // past a safe integer
+    expect(decodeVestingDatum(fields({ 4: -1 }))).toBeNull();
+    expect(
+      decodeVestingDatum(serializeData({ alternative: 1, fields: [] } as never, "Mesh")),
+    ).toBeNull();
   });
 });
 
@@ -302,5 +331,147 @@ describe("releasedValue", () => {
     expect(releasedValue([s], partsAt(400))).toEqual({ lovelace: 300_000n, [unit]: 400n });
     // Fully vested: no continuation, everything is released.
     expect(releasedValue([s], partsAt(1_000))).toEqual({ lovelace: 2_300_000n, [unit]: 1_000n });
+  });
+});
+
+describe.runIf(hasPayAccount())("streams someone else locked (spec §7)", () => {
+  const EMPLOYER = "c3".repeat(28);
+  const unit = unitOf(POLICY, NAME);
+  const asset = { policyId: POLICY, assetName: NAME };
+  const account = accountScripts(
+    {
+      owner: OWNER,
+      seed: { txHash: "00".repeat(32), outputIndex: 0 },
+      settingsPolicyId: "f6".repeat(28),
+      settingsTokenName: "73657474696e6773",
+      vestingHash: vestingHash(),
+    },
+    0,
+  );
+  const T0 = 1_800_000_000_000;
+  const DAY = 86_400_000;
+  const NOW = T0 + 5 * DAY; // half way
+  let n = 0;
+  const datum = (over: Partial<VestingDatum> = {}): VestingDatum => ({
+    beneficiary: { kind: "script", hash: account.hash },
+    locker: { kind: "key", hash: EMPLOYER },
+    vesting: [{ policyId: POLICY, assetName: NAME, total: 1_000n }],
+    startTime: T0,
+    endTime: T0 + 10 * DAY,
+    recoveryTime: T0 + 40 * DAY,
+    ...over,
+  });
+  const stream = (d: VestingDatum, tusd: bigint, extra: { unit: string; quantity: string }[] = []): Stream => ({
+    utxo: {
+      input: { txHash: (++n).toString(16).padStart(64, "0"), outputIndex: 0 },
+      output: {
+        address: vestingScriptAddress(0),
+        amount: [
+          { unit: "lovelace", quantity: "2000000" },
+          ...(tusd > 0n ? [{ unit, quantity: tusd.toString() }] : []),
+          ...extra,
+        ],
+        plutusData: serializeData(vestingDatumToData(d), "Mesh"),
+      },
+    } as UTxO,
+    datum: d,
+  });
+  const stateUtxo = {
+    input: { txHash: "ff".repeat(32), outputIndex: 0 },
+    output: {
+      address: account.stateAddress,
+      amount: [
+        { unit: "lovelace", quantity: "2000000" },
+        { unit: account.nftUnit, quantity: "1" },
+      ],
+    },
+  } as UTxO;
+  const lien = (debt: bigint): AccountState => ({
+    ownerAddress: OWNER_ADDRESS,
+    lien: { lenderKey: LENDER, lenderAddress: LENDER_ADDRESS, debt, policyId: POLICY, assetName: NAME },
+  });
+
+  const good = stream(datum(), 1_000n); // releases 500 at NOW
+  const junk = {
+    // Datum total 1,000, holds none of it: on chain it releases nothing.
+    underFunded: stream(datum({ locker: { kind: "key", hash: "99".repeat(28) } }), 0n),
+    // Holds some, but less than the 500 its schedule must keep at NOW.
+    short: stream(datum(), 300n),
+    // A schedule the library refuses to claim.
+    backwards: stream(datum({ startTime: T0 + 10 * DAY, endTime: T0 }), 1_000n),
+    flat: stream(datum({ endTime: T0 }), 1_000n),
+    // No stream asset at all: an ada-only bundle.
+    noAsset: stream(datum({ vesting: [{ policyId: "", assetName: "", total: 2_000_000n }] }), 0n),
+    // tUSD it does not list.
+    unlisted: stream(datum({ vesting: [] }), 1_000n),
+    // A bundle the validator refuses (an asset listed twice).
+    badBundle: stream(
+      datum({
+        vesting: [
+          { policyId: POLICY, assetName: NAME, total: 5n },
+          { policyId: POLICY, assetName: NAME, total: 5n },
+        ],
+      }),
+      10n,
+    ),
+  };
+  const all = [good, ...Object.values(junk)];
+
+  /** The UTxOs a claim's parts spend, as out refs. */
+  const spentBy = (parts: unknown): string[] =>
+    ([parts].flat(9) as { kind?: string; input?: { transaction_id: string; index: number } }[])
+      .filter((p) => p && p.kind === "spend" && p.input !== undefined)
+      .map((p) => `${p.input!.transaction_id}#${p.input!.index}`);
+  const ref = (s: Stream) => `${s.utxo.input.txHash}#${s.utxo.input.outputIndex}`;
+
+  it("counts only well-formed, funded streams of the stream asset", () => {
+    expect(countsAsStream(good, asset, NOW)).toBe(true);
+    for (const [name, s] of Object.entries(junk)) expect([name, countsAsStream(s, asset, NOW)]).toEqual([name, false]);
+    // Under-funded only eases: once its schedule needs no more than it holds, a stream counts.
+    expect(countsAsStream(junk.short, asset, T0 + 8 * DAY)).toBe(true);
+    expect(claimableStreams(all, asset, NOW)).toEqual([good]);
+  });
+
+  it("plans the claim the validator expects, whatever junk names the account", () => {
+    expect(planClaim({ ownerAddress: OWNER_ADDRESS, lien: null }, all, NOW, asset)).toMatchObject({
+      claimed: 500n,
+      ownerShare: 500n,
+    });
+    const plan = planClaim(lien(1_000n), all, NOW, asset);
+    expect(plan).toMatchObject({ claimed: 500n, repay: 500n, ownerShare: 0n });
+    expect(plan.next.lien?.debt).toBe(500n);
+  });
+
+  it.each(["owner", "lender"] as const)("never spends the junk in a claim (%s)", (role) => {
+    const state = role === "owner" ? { ownerAddress: OWNER_ADDRESS, lien: null } : lien(300n);
+    const run = () =>
+      claimAccountParts({
+        account,
+        stateUtxo,
+        state,
+        streams: all,
+        validFrom: NOW,
+        signer: { role, keyHash: role === "owner" ? OWNER : LENDER },
+        asset,
+      });
+    expect(run).not.toThrow();
+    const { parts, plan, streams } = run();
+    expect(streams).toEqual([good]);
+    const spent = spentBy(parts);
+    expect(spent).toContain(ref(good));
+    for (const s of Object.values(junk)) expect(spent).not.toContain(ref(s));
+    expect(plan.claimed).toBe(500n);
+    if (role === "lender") expect(plan).toMatchObject({ repay: 300n, ownerShare: 200n });
+  });
+
+  it("does not let a negative release cancel a positive one", () => {
+    // Even handed the under-funded stream directly, the plan never nets it off.
+    expect(planClaim(lien(1_000n), [good, junk.underFunded, junk.short], NOW, asset).repay).toBe(500n);
+  });
+
+  it("leaves a stream that has not started alone", () => {
+    const later = stream(datum({ startTime: NOW + DAY, endTime: NOW + 2 * DAY, recoveryTime: NOW + 30 * DAY }), 1_000n);
+    expect(countsAsStream(later, asset, NOW)).toBe(true);
+    expect(claimableStreams([good, later], asset, NOW)).toEqual([good]);
   });
 });

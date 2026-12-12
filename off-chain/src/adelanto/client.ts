@@ -16,10 +16,12 @@ import {
   type AdvancePlan,
   type ClaimPlan,
   claimAccountParts,
+  countsAsStream,
   openAccountParts,
   openAdvanceParts,
   planAdvance,
   type Stream,
+  type StreamAsset,
   streamParts,
 } from "./parts.js";
 import { decodeAdelantoSettings } from "./settings.js";
@@ -146,22 +148,58 @@ export class Adelanto {
     return { utxo, state: decodeAccountState(utxo.output.plutusData!, this.networkId) };
   }
 
-  /** The account's streams: vesting UTxOs whose beneficiary is the account. */
-  async fetchStreams(accountHash: string): Promise<Stream[]> {
-    const utxos = await this.input.provider.fetchAddressUTxOs(this.vestingAddress);
+  #streamAsset: { read: number; asset: Promise<StreamAsset> } | null = null;
+
+  /**
+   * The Settings stream asset, read at most every ten minutes (a Settings
+   * change waits out its apply delay anyway).
+   */
+  streamAsset(): Promise<StreamAsset> {
+    const cached = this.#streamAsset;
+    if (cached !== null && Date.now() - cached.read < 600_000) return cached.asset;
+    const asset = this.fetchParams().then(({ params }) => ({
+      policyId: params.streamPolicyId,
+      assetName: params.streamAssetName,
+    }));
+    const entry = { read: Date.now(), asset };
+    this.#streamAsset = entry;
+    asset.catch(() => {
+      if (this.#streamAsset === entry) this.#streamAsset = null;
+    });
+    return asset;
+  }
+
+  /**
+   * The account's streams: vesting UTxOs whose beneficiary is the account and
+   * that count as its streams (`countsAsStream`) at `now`, holding `asset`.
+   * Anyone can lock a UTxO naming an account; one that does not count is left
+   * out here, so no page total, plan or claim ever sees it. `asset` defaults
+   * to the Settings stream asset, `now` to this machine's clock.
+   */
+  async fetchStreams(
+    accountHash: string,
+    options: { asset?: StreamAsset; now?: number } = {},
+  ): Promise<Stream[]> {
+    const [utxos, asset] = await Promise.all([
+      this.input.provider.fetchAddressUTxOs(this.vestingAddress),
+      options.asset ?? this.streamAsset(),
+    ]);
+    const now = options.now ?? Date.now();
     return utxos.flatMap((utxo) => {
       const datum = utxo.output.plutusData ? decodeVestingDatum(utxo.output.plutusData) : null;
-      return datum !== null &&
-        datum.beneficiary.kind === "script" &&
-        datum.beneficiary.hash === accountHash
-        ? [{ utxo, datum }]
-        : [];
+      if (datum === null || datum.beneficiary.kind !== "script" || datum.beneficiary.hash !== accountHash) {
+        return [];
+      }
+      const stream = { utxo, datum };
+      return countsAsStream(stream, asset, now) ? [stream] : [];
     });
   }
 
   /**
    * Claim everything vested from the account's streams. `role` is who signs
-   * and pays: the owner, or the lender while there is a lien.
+   * and pays: the owner, or the lender while there is a lien. A lender's
+   * claim pays only from UTxOs at the lien's lender key (pay_account accepts
+   * no other input from the lender).
    */
   async claim(
     wallet: TxWallet,
@@ -170,21 +208,59 @@ export class Adelanto {
     role: "owner" | "lender" = "owner",
   ): Promise<{ built: BuiltTx; plan: ClaimPlan }> {
     const account = this.account(params);
-    const { utxo, state } = await this.fetchState(params);
-    const streams = await this.fetchStreams(account.hash);
+    const [{ utxo, state }, validFrom, { keyHash }] = await Promise.all([
+      this.fetchState(params),
+      this.now(),
+      walletKeyHash(wallet),
+    ]);
+    const lien = state.lien;
+    if (role === "lender") {
+      if (lien === null) throw new Error("This account has no open advance: only its owner can withdraw");
+      if (lien.lenderKey !== keyHash) {
+        throw new Error(
+          `Only the advance's lender can trigger this withdrawal: connect the wallet whose address ` +
+            `has the payment key ${lien.lenderKey.slice(0, 10)}…, the one that funded it`,
+        );
+      }
+    }
+    const streamAsset = lien ?? { policyId: asset.streamPolicyId, assetName: asset.streamAssetName };
+    const streams = await this.fetchStreams(account.hash, { asset: streamAsset, now: validFrom });
     if (streams.length === 0) throw new Error("This account has no streams to claim from");
-    const { keyHash } = await walletKeyHash(wallet);
-    const { parts, plan } = claimAccountParts({
+    const { parts, plan, streams: spent } = claimAccountParts({
       account,
       stateUtxo: utxo,
       state,
       streams,
-      validFrom: await this.now(),
+      validFrom,
       signer: { role, keyHash },
-      asset: { policyId: asset.streamPolicyId, assetName: asset.streamAssetName },
+      asset: streamAsset,
     });
-    const built = await this.builder.build(parts, { payer: wallet });
-    return { built, plan };
+    if (spent.length === 0) throw new Error("Nothing has vested to withdraw yet");
+    if (role === "owner") return { built: await this.builder.build(parts, { payer: wallet }), plan };
+
+    // A multi-address wallet lists UTxOs at several payment keys; select the
+    // fee and collateral only from the lien's key (its change goes there too:
+    // the change address's key is the lien's, checked above).
+    const atLenderKey = (u: { address: string }) => {
+      try {
+        return deserializeAddress(u.address).pubKeyHash === keyHash;
+      } catch {
+        return false;
+      }
+    };
+    try {
+      return { built: await this.builder.build(parts, { payer: wallet, canSelect: atLenderKey }), plan };
+    } catch (error) {
+      const code = (error as { code?: unknown }).code;
+      if (code === "INSUFFICIENT_FUNDS" || code === "INSUFFICIENT_COLLATERAL") {
+        throw new Error(
+          "The lender's wallet needs ada at the address that funded this advance (payment key " +
+            `${keyHash.slice(0, 10)}…) to pay the fee and collateral; the withdrawal cannot use its other addresses`,
+          { cause: error },
+        );
+      }
+      throw error;
+    }
   }
 
   /** The current protocol parameters and the Settings UTxO that holds them. */

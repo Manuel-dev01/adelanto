@@ -11,7 +11,7 @@ import {
   YaciProvider,
 } from "@meshsdk/core";
 
-import { strictUtxoReads } from "./strict-provider.js";
+import { strictUtxoReads, withProviderTimeout } from "./strict-provider.js";
 
 import type { AccountParams } from "./adelanto/scripts.js";
 import type { TreasuryDeployment } from "./adelanto/treasury.js";
@@ -111,12 +111,16 @@ export function roleMnemonic(role: Role): string[] {
   );
 }
 
-/** Construct the chain provider described by the environment. */
+/**
+ * Construct the chain provider described by the environment. Every request it
+ * makes times out after PROVIDER_TIMEOUT_MS, so a stalled connection fails a
+ * command (or one keeper pass) instead of hanging it.
+ */
 export function createProvider(config: ProviderConfig): Provider {
   if (config.kind === "yaci") {
-    return config.adminUrl
-      ? new YaciProvider(config.url, config.adminUrl)
-      : new YaciProvider(config.url);
+    return withProviderTimeout(
+      config.adminUrl ? new YaciProvider(config.url, config.adminUrl) : new YaciProvider(config.url),
+    );
   }
   if (config.kind === "koios") {
     // Koios names mainnet "api"; with no token it serves the public tier.
@@ -234,20 +238,30 @@ export async function waitForTx(
   timeoutMs = 180_000,
 ): Promise<void> {
   const deadline = Date.now() + timeoutMs;
+  const seen = async () =>
+    (await provider.fetchUTxOs(txHash)).length > 0 &&
+    (address === undefined || (await provider.fetchAddressUTxOs(address)).some((u) => u.input.txHash === txHash));
   while (Date.now() < deadline) {
     try {
-      if (
-        (await provider.fetchUTxOs(txHash)).length > 0 &&
-        (address === undefined ||
-          (await provider.fetchAddressUTxOs(address)).some((u) => u.input.txHash === txHash))
-      )
-        return;
+      // Each look is cut off at the deadline, whatever the provider does.
+      if (await beforeDeadline(seen(), deadline)) return;
     } catch {
-      // not indexed yet
+      // not indexed yet, or the look timed out
     }
-    await wait(2000);
+    const left = deadline - Date.now();
+    if (left > 0) await wait(Math.min(2000, left));
   }
   throw new Error(`tx ${txHash} was not confirmed in time`);
+}
+
+/** `promise`, or a rejection once `deadline` (POSIX ms) passes. */
+function beforeDeadline<T>(promise: Promise<T>, deadline: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error("timed out")), Math.max(0, deadline - Date.now()));
+  });
+  promise.catch(() => undefined); // a look abandoned at the deadline may still fail
+  return Promise.race([promise, late]).finally(() => clearTimeout(timer));
 }
 
 /** Wait until the chain (its latest block) reaches `time` (POSIX ms). */

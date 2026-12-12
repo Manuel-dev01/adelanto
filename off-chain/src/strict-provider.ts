@@ -20,8 +20,27 @@ type MeshProvider = {
 
 export type ProviderKind = "blockfrost" | "koios";
 
+/**
+ * How long one request to the chain provider may take. Mesh's providers set
+ * no timeout, so a connection that is accepted but never answered would hang
+ * its caller (a keeper pass, a wait for confirmation) for good.
+ */
+export const PROVIDER_TIMEOUT_MS = 30_000;
+
+/**
+ * Give a Mesh provider's HTTP client a timeout per request, unless it has one
+ * already. Providers without an axios client are returned as they are.
+ */
+export function withProviderTimeout<P extends object>(provider: P, ms = PROVIDER_TIMEOUT_MS): P {
+  for (const key of ["_axiosInstance", "_adminAxiosInstance"]) {
+    const client = (provider as Record<string, { defaults?: { timeout?: number } } | undefined>)[key];
+    if (client?.defaults !== undefined && !client.defaults.timeout) client.defaults.timeout = ms;
+  }
+  return provider;
+}
+
 /** Every status is answered, not thrown, so this code decides what is an error. */
-const ANY_STATUS = { validateStatus: () => true };
+const ANY_STATUS = { validateStatus: () => true, timeout: PROVIDER_TIMEOUT_MS };
 
 export class ProviderReadError extends Error {
   constructor(
@@ -60,9 +79,12 @@ async function koiosUtxos(p: MeshProvider, address: string, asset?: string): Pro
   return asset === undefined ? utxos : utxos.filter((u) => u.output.amount.some((a) => a.unit === asset));
 }
 
-/** `provider`, with `fetchAddressUTxOs` throwing when the provider does not answer. */
+/**
+ * `provider`, with `fetchAddressUTxOs` throwing when the provider does not
+ * answer, and every request timing out (`withProviderTimeout`).
+ */
 export function strictUtxoReads<P extends object>(provider: P, kind: ProviderKind): P {
-  const p = provider as unknown as MeshProvider;
+  const p = withProviderTimeout(provider) as unknown as MeshProvider;
   if (typeof p._axiosInstance?.get !== "function" || typeof p.toUTxO !== "function") return provider;
   p.fetchAddressUTxOs = (address, asset) =>
     kind === "blockfrost" ? blockfrostUtxos(p, address, asset) : koiosUtxos(p, address, asset);

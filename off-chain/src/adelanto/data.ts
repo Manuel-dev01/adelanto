@@ -176,33 +176,70 @@ export function decodeParams(value: Json): Params {
   };
 }
 
-function decodeCredential(value: Json): VestingDatum["beneficiary"] {
-  const { index, fields } = constr(value, "Credential");
-  const hash = bytes(fields[0], "Credential");
-  return index === 0 ? { kind: "key", hash } : { kind: "script", hash };
+/** A constructor with exactly `index` and `arity` fields, as an Aiken record cast requires. */
+function record(value: Json | undefined, what: string, arity: number, index = 0): Json[] {
+  const c = constr(value, what);
+  if (c.index !== index || !Array.isArray(value?.fields) || c.fields.length !== arity) {
+    throw new Error(`Malformed ${what}: expected constructor ${index} with ${arity} fields`);
+  }
+  return c.fields;
+}
+
+/** Lower-case hex of exactly `bytes` bytes, or of at most `max` bytes. */
+function hexOf(value: Json | undefined, what: string, size: { bytes?: number; max?: number }): string {
+  const hex = bytes(value, what);
+  const ok =
+    /^([0-9a-f]{2})*$/.test(hex) &&
+    (size.bytes === undefined || hex.length === size.bytes * 2) &&
+    (size.max === undefined || hex.length <= size.max * 2);
+  if (!ok) throw new Error(`Malformed ${what}`);
+  return hex;
+}
+
+/** A POSIX time in ms that a JavaScript number holds exactly. */
+function time(value: Json | undefined, what: string): number {
+  const n = int(value, what);
+  if (n < 0n || n > BigInt(Number.MAX_SAFE_INTEGER)) throw new Error(`Malformed ${what}: out of range`);
+  return Number(n);
+}
+
+function decodeCredential(value: Json | undefined): VestingDatum["beneficiary"] {
+  const { index } = constr(value, "Credential");
+  if (index !== 0 && index !== 1) throw new Error("Malformed Credential: expected a key or a script");
+  const [hash] = record(value, "Credential", 1, index);
+  const hex = hexOf(hash, "Credential", { bytes: 28 });
+  return index === 0 ? { kind: "key", hash: hex } : { kind: "script", hash: hex };
 }
 
 /**
  * Decode a library `VestingDatum` from an inline datum, or null when the datum
- * has another shape (anyone can send anything to the vesting address).
+ * has another shape (anyone can send anything to the vesting address). Strict:
+ * exactly the layout the library writes (constructor 0, six fields, 28-byte
+ * credentials, `VestedAsset` records, times a number holds exactly), so a
+ * datum the vesting validator would not read as a `VestingDatum` is never
+ * taken for one. The schedule itself is judged by `countsAsStream`.
  */
 export function decodeVestingDatum(datumCbor: string): VestingDatum | null {
   try {
-    const { fields } = constr(deserializeDatum<Json>(datumCbor), "VestingDatum");
+    const fields = record(deserializeDatum<Json>(datumCbor), "VestingDatum", 6);
+    const list = fields[2]?.list;
+    if (!Array.isArray(list)) throw new Error("Malformed VestingDatum.vesting: expected a list");
     return {
-      beneficiary: decodeCredential(fields[0]!),
-      locker: decodeCredential(fields[1]!),
-      vesting: (fields[2]?.list ?? []).map((entry) => {
-        const asset = constr(entry, "VestedAsset").fields;
+      beneficiary: decodeCredential(fields[0]),
+      locker: decodeCredential(fields[1]),
+      vesting: list.map((entry) => {
+        const asset = record(entry, "VestedAsset", 3);
+        const policyId = hexOf(asset[0], "VestedAsset.policy", { max: 28 });
+        if (policyId.length !== 0 && policyId.length !== 56) throw new Error("Malformed VestedAsset.policy");
         return {
-          policyId: bytes(asset[0], "VestedAsset.policy"),
-          assetName: bytes(asset[1], "VestedAsset.name"),
+          policyId,
+          assetName: hexOf(asset[1], "VestedAsset.name", { max: 32 }),
           total: int(asset[2], "VestedAsset.total"),
         };
       }),
-      startTime: Number(int(fields[3], "start_time")),
-      endTime: Number(int(fields[4], "end_time")),
-      recoveryTime: Number(int(fields[5], "recovery_time")),
+      startTime: time(fields[3], "start_time"),
+      endTime: time(fields[4], "end_time"),
+      recoveryTime: time(fields[5], "recovery_time"),
     };
   } catch {
     return null;

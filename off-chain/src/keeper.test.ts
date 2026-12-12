@@ -6,6 +6,7 @@ import {
   decideClaim,
   formatDuration,
   parseKeeperArgs,
+  runKeeper,
   type StreamView,
 } from "./keeper.js";
 
@@ -238,5 +239,31 @@ describe("parseKeeperArgs", () => {
     expect(() => parseKeeperArgs(["--app", "not a url"])).toThrow(/--app/);
     expect(() => parseKeeperArgs(["--loop"])).toThrow(/Unknown keeper option "--loop"[\s\S]*usage: keeper/);
     expect(() => parseKeeperArgs(["worker"])).toThrow(/Unknown keeper option/);
+  });
+});
+
+describe("runKeeper", () => {
+  it("survives a pass that times out, logs it, and carries on", async () => {
+    const stop = new AbortController();
+    const lines: string[] = [];
+    let passes = 0;
+    await runKeeper({
+      adelanto: {} as never,
+      provider: {} as never,
+      lender: {} as never,
+      options: DEFAULT_KEEPER_OPTIONS,
+      once: false,
+      intervalMs: 1,
+      signal: stop.signal,
+      log: (line) => lines.push(line),
+      accounts: async () => {
+        passes += 1;
+        if (passes === 1) throw new Error("timeout of 30000ms exceeded");
+        stop.abort();
+        return [];
+      },
+    });
+    expect(passes).toBe(2);
+    expect(lines).toContain("keeper pass failed: timeout of 30000ms exceeded");
   });
 });
