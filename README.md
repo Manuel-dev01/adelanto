@@ -10,6 +10,8 @@ Adelanto is built on the [ContractsLibrary](https://github.com/input-output-hk/c
 
 It runs on **preprod** (see [Preprod deployment](#preprod-deployment)), and the stream asset is a test token, tUSD. The hosted web app is at **https://adelanto-sandy.vercel.app** (preprod; connect a wallet set to Preprod).
 
+**Demo video (4 min):** https://youtu.be/BlbLCD-eKzk. It is the whole flow on the hosted app, and every step is a real preprod transaction.
+
 ![The Adelanto landing page](docs/img/landing.png)
 
 ## Contents
